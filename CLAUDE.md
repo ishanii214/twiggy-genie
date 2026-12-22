@@ -7,7 +7,7 @@ Solo contest build. The author must be able to explain every line, so prefer sim
 
 These describe the planned layout. Each one works once the commit that adds it lands.
 
-- Setup: `python -m venv .venv; .venv\Scripts\Activate.ps1; pip install -r requirements.txt`
+- Setup: `python -m venv .venv; .venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt`
 - Migrate and seed: `alembic upgrade head; python -m scripts.seed`
 - Run: `uvicorn app.main:app --reload`
 - Frontend: `npm --prefix frontend run dev`
