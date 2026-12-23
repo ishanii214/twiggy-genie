@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    region: ohio # the Neon database is in Ohio too
+    # Must stay /healthz: Render calls this often, and /readyz would keep Neon awake.
+    healthCheckPath: /healthz
+    # Deploy a push only after its GitHub tests pass.
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        sync: false # typed into the Render dashboard, never stored in Git
+      - key: ENFORCE_CITY_BOUNDARY
+        value: "false"
