@@ -68,3 +68,35 @@ class Menu(BaseModel):
     dishes: list[DishOut]
     hidden_by_diet: int
     hidden_by_allergen: int
+
+
+class AddToCart(Restrictions):
+    dish_id: str
+    quantity: int = 1
+    # "add" increases the quantity. "set" replaces it, and 0 removes the dish.
+    mode: Literal["add", "set"] = "add"
+    replace_cart: bool = False
+
+
+class CartLine(BaseModel):
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+
+
+class CartOut(BaseModel):
+    restaurant_id: str | None = None
+    restaurant_name: str | None = None
+    items: list[CartLine] = []
+    total: int = 0
+    eta_minutes: int | None = None
+    effective_diet: Diet
+    effective_allergens: list[str]
+    warnings: list[str] = []
+
+
+class CartChange(BaseModel):
+    cart: CartOut
+    message: str

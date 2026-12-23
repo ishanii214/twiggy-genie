@@ -27,13 +27,16 @@ from app.schemas import (
 DISHES_PER_RESTAURANT = 5
 
 
-def effective_limits(user: User, extra: Restrictions) -> tuple[Diet, set[str]]:
-    """The user's profile combined with any extra limits from this request."""
+def request_allergens(extra: Restrictions) -> set[str]:
     try:
-        extra_allergens = normalize_allergens(extra.exclude_allergens)
+        return normalize_allergens(extra.exclude_allergens)
     except UnknownAllergenError as error:
         raise AppError("UNKNOWN_ALLERGEN", str(error)) from error
-    return stricter_diet(user.diet, extra.diet), set(user.allergens) | extra_allergens
+
+
+def effective_limits(user: User, extra: Restrictions) -> tuple[Diet, set[str]]:
+    """The user's profile combined with any extra limits from this request."""
+    return stricter_diet(user.diet, extra.diet), set(user.allergens) | request_allergens(extra)
 
 
 def travel_to(user: User, restaurant: Restaurant) -> int:

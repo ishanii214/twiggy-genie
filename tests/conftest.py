@@ -70,6 +70,15 @@ async def db(engine):
 
 
 @pytest.fixture
+async def session(db):
+    """A database session for calling services directly."""
+    async with AsyncSession(
+        db, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    ) as session:
+        yield session
+
+
+@pytest.fixture
 def app(db):
     """The API, using this test's database transaction."""
     app = create_app(Settings(_env_file=None, database_url=None))

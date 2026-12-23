@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api import auth, catalog, eval, health
+from app.api import auth, cart, catalog, eval, health
 from app.config import Settings, get_settings
 from app.db import make_engine
 from app.errors import HTTP_STATUS, AppError
@@ -39,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(eval.router)
     app.include_router(catalog.router)
+    app.include_router(cart.router)
     return app
 
 
