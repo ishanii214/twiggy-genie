@@ -1,0 +1,70 @@
+"""The shapes the API accepts and returns. REST and MCP share them."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.guardrails import Diet
+
+
+class DishOut(BaseModel):
+    dish_id: str
+    name: str
+    veg_type: Literal["veg", "egg", "nonveg"]
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    price: int
+    prep_minutes: int
+    rating: float
+    eta_minutes: int
+
+
+class RestaurantOut(BaseModel):
+    restaurant_id: str
+    name: str
+    city: str
+    cuisine: str
+    description: str  # written by us, never the dataset's text
+    rating: float
+    price_band: int
+    open_hours: str
+    is_open: bool
+    travel_minutes: int
+
+
+class Restrictions(BaseModel):
+    """Extra limits for one request. They can tighten the profile, never relax it."""
+
+    diet: Diet | None = None
+    exclude_allergens: list[str] = Field(default=[], max_length=20)
+
+
+class SearchFilters(Restrictions):
+    query: str | None = Field(default=None, max_length=100)
+    cuisine: str | None = Field(default=None, max_length=50)
+    max_price: int | None = Field(default=None, gt=0)
+    min_rating: float | None = Field(default=None, ge=0, le=5)
+    min_spice: int | None = Field(default=None, ge=0, le=5)
+    max_spice: int | None = Field(default=None, ge=0, le=5)
+    max_eta_minutes: int | None = Field(default=None, gt=0)
+    sort_by: Literal["relevance", "rating", "price", "eta"] = "relevance"
+    limit: int = Field(default=10, ge=1, le=20)
+    offset: int = Field(default=0, ge=0)
+
+
+class RestaurantMatch(RestaurantOut):
+    matching_dishes: list[DishOut]
+
+
+class SearchResult(BaseModel):
+    restaurants: list[RestaurantMatch]
+    total_matches: int
+    no_match_reason: str | None = None
+
+
+class Menu(BaseModel):
+    restaurant: RestaurantOut
+    dishes: list[DishOut]
+    hidden_by_diet: int
+    hidden_by_allergen: int

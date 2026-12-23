@@ -12,6 +12,7 @@ from app.config import Settings
 from app.db import make_engine
 from app.main import create_app
 from database_guard import is_same_database
+from scripts.seed import seed
 
 
 def _setting(name: str) -> str | None:
@@ -51,7 +52,10 @@ def migrated_database(alembic_config, test_database_url) -> str:
 
 @pytest.fixture(scope="session")
 async def engine(migrated_database):
+    """The rebuilt test database, loaded once with the real dataset."""
     engine = make_engine(migrated_database)
+    async with engine.begin() as connection:
+        await seed(connection)
     yield engine
     await engine.dispose()
 
