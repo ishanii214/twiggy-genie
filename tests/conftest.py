@@ -66,8 +66,8 @@ async def db(engine):
 
 
 @pytest.fixture
-async def make_client(db):
-    """Build API clients that share one test's database transaction."""
+def app(db):
+    """The API, using this test's database transaction."""
     app = create_app(Settings(_env_file=None, database_url=None))
 
     async def get_test_session():
@@ -78,6 +78,12 @@ async def make_client(db):
             yield session
 
     app.dependency_overrides[get_session] = get_test_session
+    return app
+
+
+@pytest.fixture
+async def make_client(app):
+    """Build separate API clients, each with its own cookies."""
     clients = []
 
     def make() -> httpx.AsyncClient:

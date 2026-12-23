@@ -16,8 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import AuthToken, User
 from app.profile import Profile
 
-TokenKind = Literal["session"]
-TOKEN_LIFETIME: dict[TokenKind, timedelta] = {"session": timedelta(days=7)}
+TokenKind = Literal["session", "eval"]
+TOKEN_LIFETIME: dict[TokenKind, timedelta] = {
+    "session": timedelta(days=7),
+    "eval": timedelta(hours=24),
+}
 
 hasher = PasswordHasher()
 # Checked when the email is unknown, so both failures take about the same time.
@@ -94,6 +97,16 @@ async def log_in(session: AsyncSession, email: str, password: str) -> tuple[User
     token = await issue_token(session, user.id, "session")
     await session.commit()
     return user, token
+
+
+async def create_eval_user(session: AsyncSession, profile: Profile) -> str:
+    """Create a fresh user with no email or password, reachable only by the returned token."""
+    user = User(kind="eval", **profile.user_columns())
+    session.add(user)
+    await session.flush()
+    token = await issue_token(session, user.id, "eval")
+    await session.commit()
+    return token
 
 
 async def user_for_token(session: AsyncSession, token: str) -> User | None:
