@@ -16,10 +16,10 @@ bearer = HTTPBearer(auto_error=False)
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
-    engine = request.app.state.engine
-    if engine is None:
+    sessions = request.app.state.sessions
+    if sessions is None:
         raise HTTPException(503, "Database is not configured")
-    async with AsyncSession(engine, expire_on_commit=False) as session:
+    async with sessions() as session:
         yield session
 
 

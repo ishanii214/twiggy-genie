@@ -1,13 +1,12 @@
 import os
 
-import httpx
+import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
 from dotenv import dotenv_values
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.deps import get_session
 from app.config import Settings
 from app.db import make_engine
 from app.main import create_app
@@ -96,15 +95,10 @@ async def make_user(session):
 def app(db):
     """The API, using this test's database transaction."""
     app = create_app(Settings(_env_file=None, database_url=None))
-
-    async def get_test_session():
-        # commit() inside the app only ends a savepoint, so the test can still roll back.
-        async with AsyncSession(
-            db, expire_on_commit=False, join_transaction_mode="create_savepoint"
-        ) as session:
-            yield session
-
-    app.dependency_overrides[get_session] = get_test_session
+    # commit() inside the app only ends a savepoint, so the test can still roll back.
+    app.state.sessions = async_sessionmaker(
+        db, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
     return app
 
 
@@ -113,9 +107,9 @@ async def make_client(app):
     """Build separate API clients, each with its own cookies."""
     clients = []
 
-    def make() -> httpx.AsyncClient:
-        client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app), base_url="https://test"
+    def make() -> httpx2.AsyncClient:
+        client = httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app), base_url="https://test"
         )
         clients.append(client)
         return client
