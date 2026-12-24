@@ -8,11 +8,12 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
+from sqlalchemy.exc import DataError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.errors import AppError
+from app.errors import INVALID_INPUT, AppError
 from app.guardrails import Diet
 from app.schemas import (
     AddToCart,
@@ -96,6 +97,8 @@ def build_server(api: FastAPI) -> MCPServer:
                 return await service(session, ctx.request_context.request.user, *args)
             except AppError as error:
                 return refused(error)
+            except DataError:
+                return refused(INVALID_INPUT)
 
     @server.tool(annotations=READ_ONLY)
     async def search_restaurants(

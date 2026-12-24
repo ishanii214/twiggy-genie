@@ -1,10 +1,13 @@
 import os
+from contextlib import asynccontextmanager
 
 import httpx2
 import pytest
 from alembic import command
 from alembic.config import Config
 from dotenv import dotenv_values
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
@@ -117,3 +120,23 @@ async def make_client(app):
     yield make
     for client in clients:
         await client.aclose()
+
+
+@pytest.fixture
+async def connect(app, make_client):
+    """Sign in as a new user and open an MCP client for them."""
+
+    @asynccontextmanager
+    async def open_client(mode="auto", **profile):
+        profile = {"diet": "veg", "city": "Bengaluru"} | profile
+        token = (await make_client().post("/api/eval/token", json=profile)).json()["token"]
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app), headers={"Authorization": f"Bearer {token}"}
+            ) as http,
+            Client(streamable_http_client("https://test/mcp", http_client=http), mode=mode) as mcp,
+        ):
+            yield mcp
+
+    async with app.state.mcp.session_manager.run():
+        yield open_client

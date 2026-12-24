@@ -8,6 +8,9 @@ class AppError(Exception):
         self.details = details
 
 
+# Shown when the database rejects a value itself, such as an id with a NUL character in it.
+INVALID_INPUT = AppError("INVALID_INPUT", "The input contains a value that is not allowed")
+
 HTTP_STATUS = {
     "RESTAURANT_NOT_FOUND": 404,
     "DISH_NOT_FOUND": 404,
@@ -27,6 +30,7 @@ HTTP_STATUS = {
     "MAX_TOTAL_EXCEEDED": 422,
     "UNKNOWN_ALLERGEN": 422,
     "INVALID_QUANTITY": 422,
+    "INVALID_INPUT": 422,
     "DIET_VIOLATION": 422,
     "ALLERGEN_VIOLATION": 422,
 }

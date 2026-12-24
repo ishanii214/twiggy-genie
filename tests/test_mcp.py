@@ -1,37 +1,21 @@
 """The MCP server, called through the official client."""
 
 import json
+from datetime import UTC, datetime
 
-import httpx2
 import pytest
-from mcp import Client
-from mcp.client.streamable_http import streamable_http_client
+from sqlalchemy import update
 
+from app.models import AuthToken
 from app.schemas import AddToCart, SearchFilters
 
 pytestmark = pytest.mark.anyio
 
-URL = "https://test/mcp"
-
-
-@pytest.fixture
-async def http(app, make_client):
-    """An HTTP client signed in as a vegetarian in Bengaluru who avoids peanuts."""
-    profile = {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"}
-    token = (await make_client().post("/api/eval/token", json=profile)).json()["token"]
-    async with (
-        app.state.mcp.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app), headers={"Authorization": f"Bearer {token}"}
-        ) as http,
-    ):
-        yield http
-
 
 # "legacy" is the protocol that clients released before mid-2026 speak.
 @pytest.fixture(params=["auto", "legacy"])
-async def mcp(http, request):
-    async with Client(streamable_http_client(URL, http_client=http), mode=request.param) as client:
+async def mcp(connect, request):
+    async with connect(mode=request.param, allergens=["peanut"]) as client:
         yield client
 
 
@@ -119,13 +103,18 @@ async def test_expensive_order_takes_two_calls(mcp):
 
 
 @pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
-async def test_a_valid_token_is_required(app, http, make_client, path):
+async def test_a_valid_token_is_required(connect, session, make_client, path):
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers = {"Accept": "application/json, text/event-stream"}
 
-    assert (await http.post(f"https://test{path}", json=call, headers=headers)).status_code == 200
-
     browser = make_client()
+    token = (await browser.post("/api/eval/token", json={"diet": "veg"})).json()["token"]
+    signed_in = headers | {"Authorization": f"Bearer {token}"}
+    assert (await browser.post(path, json=call, headers=signed_in)).status_code == 200
+    await session.execute(update(AuthToken).values(expires_at=datetime.now(UTC)))
+    await session.commit()
+    assert (await browser.post(path, json=call, headers=signed_in)).status_code == 401
+
     account = {"email": "a@example.com", "password": "long enough", "diet": "veg", "city": "Pune"}
     for authorization in (None, "Bearer wrong", "Basic abc"):
         extra = {"Authorization": authorization} if authorization else {}
