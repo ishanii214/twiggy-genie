@@ -7,7 +7,7 @@ import pytest
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
-from app.schemas import SearchFilters
+from app.schemas import AddToCart, SearchFilters
 
 pytestmark = pytest.mark.anyio
 
@@ -35,14 +35,31 @@ async def mcp(http, request):
         yield client
 
 
-async def test_tools(mcp):
-    tools = {tool.name: tool for tool in (await mcp.list_tools()).tools}
+def error_code(result):
+    assert result.is_error
+    return json.loads(result.content[0].text)["code"]
 
-    assert set(tools) == {"search_restaurants", "get_menu"}
-    # The tool repeats the REST filters by hand, so check that none is forgotten.
-    search_inputs = tools["search_restaurants"].input_schema["properties"]
-    assert set(search_inputs) == set(SearchFilters.model_fields)
 
+async def test_tool_inputs(mcp):
+    inputs = {
+        tool.name: set(tool.input_schema["properties"]) for tool in (await mcp.list_tools()).tools
+    }
+
+    # The first and third are written out by hand, so this also checks nothing was forgotten.
+    # No tool takes a user or an address.
+    assert inputs == {
+        "search_restaurants": set(SearchFilters.model_fields),
+        "get_menu": {"restaurant_id", "diet", "exclude_allergens"},
+        "add_to_cart": set(AddToCart.model_fields),
+        "view_cart": set(),
+        "preview_order": {"max_total"},
+        "place_order": {"confirmation_id", "reconfirmation_id"},
+        "track_order": {"order_id"},
+        "cancel_order": {"order_id"},
+    }
+
+
+async def test_search_and_menu(mcp):
     found = await mcp.call_tool("search_restaurants", {"query": "dosa", "max_price": 400})
     assert not found.is_error
     dishes = [d for r in found.structured_content["restaurants"] for d in r["matching_dishes"]]
@@ -56,11 +73,49 @@ async def test_tools(mcp):
     assert restaurant["description"] == "Desserts restaurant in Bengaluru"
 
     missing = await mcp.call_tool("get_menu", {"restaurant_id": "R999"})
-    assert missing.is_error
-    assert json.loads(missing.content[0].text)["code"] == "RESTAURANT_NOT_FOUND"
+    assert error_code(missing) == "RESTAURANT_NOT_FOUND"
 
     bad_input = await mcp.call_tool("search_restaurants", {"max_spice": 9})
     assert bad_input.is_error
+
+
+async def test_from_cart_to_cancelled_order(mcp):
+    async def call(tool, **arguments):
+        result = await mcp.call_tool(tool, arguments)
+        assert not result.is_error, result.content
+        return result.structured_content
+
+    chicken = await mcp.call_tool("add_to_cart", {"dish_id": "D0002"})
+    assert error_code(chicken) == "DIET_VIOLATION"
+    await call("add_to_cart", dish_id="D0001", exclude_allergens=["soy"])
+    cart = await call("view_cart")
+    assert (cart["total"], cart["effective_allergens"]) == (343, ["peanut", "soy"])
+
+    too_much = await mcp.call_tool("preview_order", {"max_total": 300})
+    assert error_code(too_much) == "MAX_TOTAL_EXCEEDED"
+    preview = await call("preview_order")
+    assert not preview["requires_reconfirmation"]
+    ids = {"confirmation_id": preview["confirmation_id"]}
+    placed = await call("place_order", **ids)
+    assert placed["status"] == "placed"
+    assert error_code(await mcp.call_tool("place_order", ids)) == "CONFIRMATION_USED"
+
+    assert (await call("track_order"))["order_id"] == placed["order_id"]
+    cancelled = await call("cancel_order", order_id=placed["order_id"])
+    assert cancelled["status"] == "CANCELLED"
+
+
+async def test_expensive_order_takes_two_calls(mcp):
+    await mcp.call_tool("add_to_cart", {"dish_id": "D0001", "quantity": 6})  # ₹2058
+    preview = (await mcp.call_tool("preview_order", {})).structured_content
+    ids = {"confirmation_id": preview["confirmation_id"]}
+
+    first = (await mcp.call_tool("place_order", ids)).structured_content
+    assert (first["status"], first["order_id"]) == ("needs_reconfirmation", None)
+    assert error_code(await mcp.call_tool("track_order", {})) == "ORDER_NOT_FOUND"
+
+    ids["reconfirmation_id"] = first["reconfirmation_id"]
+    assert (await mcp.call_tool("place_order", ids)).structured_content["status"] == "placed"
 
 
 @pytest.mark.parametrize("path", ["/mcp", "/mcp/"])

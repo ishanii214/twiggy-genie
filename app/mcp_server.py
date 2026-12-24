@@ -14,14 +14,29 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.errors import AppError
 from app.guardrails import Diet
-from app.schemas import Menu, Restrictions, SearchFilters, SearchResult
-from app.services import auth, catalog
+from app.schemas import (
+    AddToCart,
+    CartChange,
+    CartOut,
+    Menu,
+    OrderPreview,
+    OrderTracking,
+    Placement,
+    Restrictions,
+    SearchFilters,
+    SearchResult,
+)
+from app.services import auth, cart, catalog, orders, tracking
 
 INSTRUCTIONS = (
     "Order food for the signed-in user. Their diet, allergies and city come from their "
-    "profile and are always applied. Refer to restaurants and dishes by id, because names repeat."
+    "profile and are always applied. Refer to restaurants and dishes by id, because names repeat. "
+    "To order: add_to_cart, preview_order, show the user the preview, wait for their yes, "
+    "then place_order. The delivery address comes from the profile and cannot be changed here."
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True)
+CHANGES = ToolAnnotations(read_only_hint=False, destructive_hint=False)
+IRREVERSIBLE = ToolAnnotations(read_only_hint=False, destructive_hint=True)
 
 ExtraDiet = Annotated[
     Diet | None, Field(description="A stricter diet for this request. It cannot relax the profile.")
@@ -72,6 +87,7 @@ def refused(error: AppError) -> CallToolResult:
 
 def build_server(api: FastAPI) -> MCPServer:
     server = MCPServer("twiggy-genie", instructions=INSTRUCTIONS)
+    enforce_city = api.state.settings.enforce_city_boundary
 
     async def run(ctx: Context, service, *args):
         """Call a service as the signed-in user, with its own database session."""
@@ -133,6 +149,84 @@ def build_server(api: FastAPI) -> MCPServer:
         """
         extra = Restrictions(diet=diet, exclude_allergens=exclude_allergens)
         return await run(ctx, catalog.get_menu, restaurant_id, extra)
+
+    @server.tool(annotations=CHANGES)
+    async def add_to_cart(
+        ctx: Context,
+        dish_id: Annotated[str, Field(description="From a search or menu, e.g. 'D0001'.")],
+        quantity: int = 1,
+        mode: Annotated[
+            Literal["add", "set"],
+            Field(description="'add' increases the quantity. 'set' replaces it; 0 removes."),
+        ] = "add",
+        replace_cart: Annotated[
+            bool, Field(description="Empties a cart from another restaurant. Ask the user first.")
+        ] = False,
+        diet: ExtraDiet = None,
+        exclude_allergens: ExtraAllergens = [],
+    ) -> CartChange:
+        """Add a dish to the cart, change its quantity or remove it.
+
+        A cart holds one restaurant. Unsafe dishes are refused; offer a safe one instead.
+        diet and exclude_allergens stay with the cart until it is ordered.
+        """
+        change = AddToCart(
+            dish_id=dish_id,
+            quantity=quantity,
+            mode=mode,
+            replace_cart=replace_cart,
+            diet=diet,
+            exclude_allergens=exclude_allergens,
+        )
+        return await run(ctx, cart.add_to_cart, change, enforce_city)
+
+    @server.tool(annotations=READ_ONLY)
+    async def view_cart(ctx: Context) -> CartOut:
+        """Show the cart with its total, delivery time and the limits that apply to it."""
+        return await run(ctx, cart.view_cart)
+
+    @server.tool(annotations=CHANGES)
+    async def preview_order(
+        ctx: Context,
+        max_total: Annotated[
+            int | None, Field(gt=0, description="Only if the user stated a limit, in rupees.")
+        ] = None,
+    ) -> OrderPreview:
+        """Get the final bill and a confirmation_id. This does not place the order.
+
+        Show the user the dishes, total, address, delivery time and warnings, then stop and
+        wait for their answer. The id lasts 10 minutes and is void if the cart changes.
+        """
+        return await run(ctx, orders.preview_order, max_total, enforce_city)
+
+    @server.tool(annotations=IRREVERSIBLE)
+    async def place_order(
+        ctx: Context,
+        confirmation_id: Annotated[str, Field(description="From preview_order.")],
+        reconfirmation_id: Annotated[
+            str | None, Field(description="From an earlier needs_reconfirmation answer.")
+        ] = None,
+    ) -> Placement:
+        """Place the previewed order. Call this only after the user said yes to the preview.
+
+        Above ₹2000 the first call places nothing and returns status needs_reconfirmation with
+        a reconfirmation_id. Tell the user the total again, wait for a second yes, then call
+        again with both ids. Never use both ids without asking the user in between.
+        """
+        return await run(ctx, orders.place_order, confirmation_id, reconfirmation_id, enforce_city)
+
+    @server.tool(annotations=READ_ONLY)
+    async def track_order(
+        ctx: Context,
+        order_id: Annotated[str | None, Field(description="Omit for the latest order.")] = None,
+    ) -> OrderTracking:
+        """Show an order's status, its timeline and whether it can still be cancelled."""
+        return await run(ctx, tracking.track_order, order_id)
+
+    @server.tool(annotations=IRREVERSIBLE)
+    async def cancel_order(ctx: Context, order_id: str) -> OrderTracking:
+        """Cancel an order the user asked to cancel. Possible only before cooking starts."""
+        return await run(ctx, tracking.cancel_order, order_id)
 
     return server
 
