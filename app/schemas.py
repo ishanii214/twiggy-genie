@@ -117,3 +117,21 @@ class OrderPreview(BaseModel):
     default_budget: int
     requires_reconfirmation: bool
     warnings: list[str]
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: str
+    reconfirmation_id: str | None = None
+
+
+class Placement(BaseModel):
+    status: Literal["placed", "needs_reconfirmation"]
+    total: int
+    message: str
+    # Filled when the order is placed.
+    order_id: str | None = None
+    order_status: str | None = None
+    eta_minutes: int | None = None
+    # Filled when the user must agree a second time.
+    reconfirmation_id: str | None = None
+    expires_at: datetime | None = None

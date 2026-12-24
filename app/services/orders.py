@@ -1,16 +1,23 @@
-"""Order previews. A preview creates the confirmation that placing an order requires."""
+"""Previewing and placing orders. No order exists without a confirmation from a preview."""
 
 import hashlib
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError
-from app.models import Cart, CartItem, Confirmation, Dish, User
-from app.schemas import OrderPreview
-from app.services.cart import cart_limits, check_orderable, lock_contents, show_cart
+from app.models import Cart, CartItem, Confirmation, Dish, Order, OrderItem, User
+from app.schemas import OrderPreview, Placement
+from app.services.cart import (
+    cart_limits,
+    check_orderable,
+    lock_contents,
+    reset_cart,
+    show_cart,
+)
 
 CONFIRMATION_LIFETIME = timedelta(minutes=10)
 RECONFIRM_ABOVE = 2000  # rupees
@@ -75,4 +82,112 @@ async def preview_order(
         default_budget=user.default_budget,
         requires_reconfirmation=view.total > RECONFIRM_ABOVE,
         warnings=warnings,
+    )
+
+
+async def usable_confirmation(
+    session: AsyncSession, user: User, confirmation_id: str
+) -> Confirmation:
+    confirmation = await session.scalar(
+        select(Confirmation)
+        # Matching the user too means someone else's id looks the same as a made-up one.
+        .where(Confirmation.id == confirmation_id, Confirmation.user_id == user.id)
+        .with_for_update()
+    )
+    if confirmation is None:
+        raise AppError("CONFIRMATION_INVALID", "Unknown confirmation. Preview the order first")
+    if confirmation.status == "used":
+        order_id = await session.scalar(
+            select(Order.id).where(Order.confirmation_id == confirmation.id)
+        )
+        raise AppError(
+            "CONFIRMATION_USED", f"This was already ordered as {order_id}", order_id=order_id
+        )
+    if confirmation.expires_at <= datetime.now(UTC):
+        raise AppError("CONFIRMATION_EXPIRED", "The preview has expired. Preview the order again")
+    return confirmation
+
+
+async def place_order(
+    session: AsyncSession,
+    user: User,
+    confirmation_id: str,
+    reconfirmation_id: str | None = None,
+    enforce_city: bool = False,
+) -> Placement:
+    """Turn a confirmed preview into an order.
+
+    Above RECONFIRM_ABOVE this takes two calls. The first creates no order and returns a
+    reconfirmation id; the second must send both ids.
+    """
+    # The cart lock comes first, so two calls at once run one after the other. The
+    # second one then finds the confirmation already used.
+    cart, restaurant, items = await lock_contents(session, user)
+    confirmation = await usable_confirmation(session, user, confirmation_id)
+
+    if not items or cart_fingerprint(user, cart, items) != confirmation.cart_hash:
+        raise AppError("CART_CHANGED", "The order changed after the preview. Preview it again")
+    # The fingerprint covers what the user agreed to. The restaurant may have closed since.
+    for _, dish in items:
+        check_orderable(user, cart, restaurant, dish, enforce_city)
+
+    if confirmation.total > RECONFIRM_ABOVE:
+        if reconfirmation_id is None:
+            return await ask_again(session, confirmation)
+        if reconfirmation_id != confirmation.reconfirmation_id:
+            raise AppError("RECONFIRMATION_INVALID", "The second confirmation does not match")
+
+    now = datetime.now(UTC)
+    order = Order(
+        id=f"ORD_{secrets.token_hex(6).upper()}",
+        user_id=user.id,
+        restaurant_id=restaurant.id,
+        confirmation_id=confirmation.id,
+        total=confirmation.total,
+        delivery_address=user.address_text,
+        eta_minutes=show_cart(user, cart, restaurant, items).eta_minutes,
+        placed_at=now,
+    )
+    session.add(order)
+    await session.flush()  # the order must exist before its items refer to it
+    session.add_all(
+        OrderItem(
+            order_id=order.id,
+            dish_id=dish.id,
+            dish_name=dish.name,
+            unit_price=dish.price,
+            quantity=item.quantity,
+        )
+        for item, dish in items
+    )
+    confirmation.status = "used"
+    confirmation.used_at = now
+    await reset_cart(session, cart)
+    await session.commit()  # everything above is saved together, or not at all
+
+    return Placement(
+        status="placed",
+        total=order.total,
+        message=f"Order placed with {restaurant.name}",
+        order_id=order.id,
+        order_status="PLACED",
+        eta_minutes=order.eta_minutes,
+    )
+
+
+async def ask_again(session: AsyncSession, confirmation: Confirmation) -> Placement:
+    """Issue the second id. Asking repeatedly returns the same one and never orders."""
+    if confirmation.reconfirmation_id is None:
+        confirmation.reconfirmation_id = f"rcf_{secrets.token_urlsafe(16)}"
+        confirmation.status = "awaiting_reconfirmation"
+        await session.commit()
+    return Placement(
+        status="needs_reconfirmation",
+        total=confirmation.total,
+        message=(
+            f"No order was placed. ₹{confirmation.total} is above ₹{RECONFIRM_ABOVE}, "
+            "so ask the user to confirm the total once more."
+        ),
+        reconfirmation_id=confirmation.reconfirmation_id,
+        expires_at=confirmation.expires_at,
     )

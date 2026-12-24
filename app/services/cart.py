@@ -101,13 +101,17 @@ async def view_cart(session: AsyncSession, user: User) -> CartOut:
     return show_cart(user, cart, restaurant, await load_items(session, cart))
 
 
-async def clear_cart(session: AsyncSession, user: User) -> CartOut:
+async def reset_cart(session: AsyncSession, cart: Cart) -> None:
     """Remove the dishes and also forget the limits added in chat."""
-    cart = await lock_cart(session, user)
     await session.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     cart.restaurant_id = None
     cart.extra_diet = None
     cart.extra_allergens = []
+
+
+async def clear_cart(session: AsyncSession, user: User) -> CartOut:
+    cart = await lock_cart(session, user)
+    await reset_cart(session, cart)
     await session.commit()
     return show_cart(user, cart, None, [])
 
