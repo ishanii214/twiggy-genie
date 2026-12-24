@@ -1,8 +1,14 @@
 from fastapi import APIRouter, Request
 
 from app.api.deps import CurrentUser, Session
-from app.schemas import OrderPreview, Placement, PlaceOrderRequest, PreviewRequest
-from app.services import orders
+from app.schemas import (
+    OrderPreview,
+    OrderTracking,
+    Placement,
+    PlaceOrderRequest,
+    PreviewRequest,
+)
+from app.services import orders, tracking
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -24,3 +30,18 @@ async def place_order(
     return await orders.place_order(
         session, user, body.confirmation_id, body.reconfirmation_id, enforce_city
     )
+
+
+@router.get("/latest")
+async def track_latest_order(user: CurrentUser, session: Session) -> OrderTracking:
+    return await tracking.track_order(session, user)
+
+
+@router.get("/{order_id}")
+async def track_order(order_id: str, user: CurrentUser, session: Session) -> OrderTracking:
+    return await tracking.track_order(session, user, order_id)
+
+
+@router.post("/{order_id}/cancel")
+async def cancel_order(order_id: str, user: CurrentUser, session: Session) -> OrderTracking:
+    return await tracking.cancel_order(session, user, order_id)

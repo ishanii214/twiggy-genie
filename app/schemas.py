@@ -135,3 +135,19 @@ class Placement(BaseModel):
     # Filled when the user must agree a second time.
     reconfirmation_id: str | None = None
     expires_at: datetime | None = None
+
+
+class TimelineStep(BaseModel):
+    status: str
+    at: datetime
+    reached: bool
+
+
+class OrderTracking(BaseModel):
+    order_id: str
+    restaurant_name: str
+    status: str
+    total: int
+    eta_minutes: int
+    can_cancel: bool
+    timeline: list[TimelineStep]
