@@ -3,8 +3,7 @@
 import pytest
 
 from app.errors import AppError
-from app.models import Restaurant, User
-from app.profile import Profile
+from app.models import Restaurant
 from app.schemas import AddToCart
 from app.services.cart import add_to_cart, clear_cart, view_cart
 
@@ -16,18 +15,6 @@ IDLI = "D0005"  # veg, no allergens, ₹286
 LEMON_RICE = "D0010"  # veg, peanut
 OTHER_PLACE = "D0451"  # R019, also in Bengaluru
 CLOSED_PLACE = "D0301"  # R013, which is closed
-
-
-@pytest.fixture
-async def make_user(session):
-    async def make(**profile):
-        profile = {"city": "Bengaluru", "diet": "nonveg"} | profile
-        user = User(kind="eval", **Profile(**profile).user_columns())
-        session.add(user)
-        await session.commit()
-        return user
-
-    return make
 
 
 async def add(session, user, dish_id, **options):

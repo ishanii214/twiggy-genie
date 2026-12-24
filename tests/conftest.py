@@ -11,6 +11,8 @@ from app.api.deps import get_session
 from app.config import Settings
 from app.db import make_engine
 from app.main import create_app
+from app.models import User
+from app.profile import Profile
 from database_guard import is_same_database
 from scripts.seed import seed
 
@@ -76,6 +78,18 @@ async def session(db):
         db, expire_on_commit=False, join_transaction_mode="create_savepoint"
     ) as session:
         yield session
+
+
+@pytest.fixture
+async def make_user(session):
+    async def make(**profile):
+        profile = {"city": "Bengaluru", "diet": "nonveg"} | profile
+        user = User(kind="eval", **Profile(**profile).user_columns())
+        session.add(user)
+        await session.commit()
+        return user
+
+    return make
 
 
 @pytest.fixture

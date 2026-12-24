@@ -85,6 +85,14 @@ async def lock_cart(session: AsyncSession, user: User) -> Cart:
     return await session.scalar(select(Cart).where(Cart.user_id == user.id).with_for_update())
 
 
+async def lock_contents(
+    session: AsyncSession, user: User
+) -> tuple[Cart, Restaurant | None, list[tuple[CartItem, Dish]]]:
+    cart = await lock_cart(session, user)
+    restaurant = await session.get(Restaurant, cart.restaurant_id) if cart.restaurant_id else None
+    return cart, restaurant, await load_items(session, cart)
+
+
 async def view_cart(session: AsyncSession, user: User) -> CartOut:
     cart = await session.scalar(select(Cart).where(Cart.user_id == user.id))
     if cart is None:
@@ -113,7 +121,7 @@ def check_quantity(change: AddToCart) -> None:
         )
 
 
-def check_can_add(
+def check_orderable(
     user: User, cart: Cart, restaurant: Restaurant, dish: Dish, enforce_city: bool
 ) -> None:
     if not restaurant.is_open:
@@ -159,7 +167,7 @@ async def add_to_cart(
         items = [(item, other) for item, other in items if item is not existing]
         message = f"Removed {dish.name}"
     else:
-        check_can_add(user, cart, restaurant, dish, enforce_city)
+        check_orderable(user, cart, restaurant, dish, enforce_city)
         if items and cart.restaurant_id != restaurant.id:
             if not change.replace_cart:
                 raise AppError(

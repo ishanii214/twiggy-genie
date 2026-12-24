@@ -1,5 +1,6 @@
 """The shapes the API accepts and returns. REST and MCP share them."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -100,3 +101,19 @@ class CartOut(BaseModel):
 class CartChange(BaseModel):
     cart: CartOut
     message: str
+
+
+class PreviewRequest(BaseModel):
+    # A limit the user stated for this order, such as "under 300".
+    max_total: int | None = Field(default=None, gt=0)
+
+
+class OrderPreview(BaseModel):
+    confirmation_id: str
+    expires_at: datetime
+    cart: CartOut
+    delivery_address: str
+    over_budget: bool
+    default_budget: int
+    requires_reconfirmation: bool
+    warnings: list[str]
