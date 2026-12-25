@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamChatMessage } from "./api.js";
+import CartSidebar from "./components/CartSidebar.jsx";
+import PreviewCard from "./components/PreviewCard.jsx";
+import ToolTrace from "./components/ToolTrace.jsx";
 
 const CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
 const DIETS = ["jain", "veg", "eggetarian", "nonveg"];
@@ -297,7 +300,28 @@ export default function App() {
   const [streaming, setStreaming] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [cart, setCart] = useState(null);
+  const [latestOrder, setLatestOrder] = useState(null);
+  const [activePreview, setActivePreview] = useState(null);
+  const [activeReconfirmation, setActiveReconfirmation] = useState(null);
+  const [liveTrace, setLiveTrace] = useState([]);
+  const [sidebarBusy, setSidebarBusy] = useState(false);
   const endRef = useRef(null);
+
+  const refreshSidebar = useCallback(async () => {
+    try {
+      const nextCart = await api.getCart();
+      setCart(nextCart);
+    } catch {
+      // Ignore transient cart fetch errors.
+    }
+    try {
+      const order = await api.latestOrder();
+      setLatestOrder(order);
+    } catch {
+      setLatestOrder(null);
+    }
+  }, []);
 
   useEffect(() => {
     api
@@ -318,25 +342,34 @@ export default function App() {
       const history = await api.listMessages(active.id);
       if (cancelled) return;
       const formatted = [];
+      let pendingCalls = [];
       for (const row of history) {
-        if (row.role === "user" || row.role === "assistant") {
+        if (row.role === "tool") {
+          pendingCalls = row.content?.calls || [];
+        } else if (row.role === "user") {
+          formatted.push({ id: row.id, role: "user", text: row.content?.text || "" });
+          pendingCalls = [];
+        } else if (row.role === "assistant") {
           formatted.push({
             id: row.id,
-            role: row.role,
+            role: "assistant",
             text: row.content?.text || "",
+            calls: pendingCalls,
           });
+          pendingCalls = [];
         }
       }
       setMessages(formatted);
+      await refreshSidebar();
     })();
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, refreshSidebar]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streaming]);
+  }, [messages, streaming, liveTrace, activePreview, activeReconfirmation]);
 
   const sendMessage = async (textToSend) => {
     const text = textToSend.trim();
@@ -344,19 +377,38 @@ export default function App() {
     setInput("");
     setChatError("");
     setStreaming(true);
+    setLiveTrace([]);
 
     setMessages((prev) => [
       ...prev,
       { id: `u-${Date.now()}`, role: "user", text },
     ]);
 
+    const turnCalls = [];
     try {
       await streamChatMessage(sessionId, text, (event) => {
-        if (event.type === "message") {
+        if (event.type === "tool_result") {
+          turnCalls.push(event);
+          setLiveTrace([...turnCalls]);
+        } else if (event.type === "preview") {
+          setActivePreview(event.preview);
+          setActiveReconfirmation(null);
+        } else if (event.type === "reconfirmation") {
+          setActiveReconfirmation(event.placement);
+        } else if (event.type === "order_placed") {
+          setActivePreview(null);
+          setActiveReconfirmation(null);
+        } else if (event.type === "message") {
           setMessages((prev) => [
             ...prev,
-            { id: `a-${Date.now()}`, role: "assistant", text: event.text },
+            {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              text: event.text,
+              calls: [...turnCalls],
+            },
           ]);
+          setLiveTrace([]);
         } else if (event.type === "error") {
           setChatError(event.message || "Something went wrong.");
         }
@@ -365,6 +417,31 @@ export default function App() {
       setChatError(err.message);
     } finally {
       setStreaming(false);
+      await refreshSidebar();
+    }
+  };
+
+  const handleClearCart = async () => {
+    setSidebarBusy(true);
+    try {
+      await api.clearCart();
+      setActivePreview(null);
+      setActiveReconfirmation(null);
+      await refreshSidebar();
+    } finally {
+      setSidebarBusy(false);
+    }
+  };
+
+  const handleCancelOrder = async (orderId) => {
+    setSidebarBusy(true);
+    try {
+      const updated = await api.cancelOrder(orderId);
+      setLatestOrder(updated);
+    } catch (err) {
+      setChatError(err.message);
+    } finally {
+      setSidebarBusy(false);
     }
   };
 
@@ -373,6 +450,10 @@ export default function App() {
     setUser(null);
     setSessionId(null);
     setMessages([]);
+    setCart(null);
+    setLatestOrder(null);
+    setActivePreview(null);
+    setActiveReconfirmation(null);
   };
 
   if (loading) {
@@ -404,7 +485,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="main-grid single">
+      <main className="main-grid">
         <section className="chat-panel">
           <div className="message-list">
             {messages.length === 0 && (
@@ -413,11 +494,23 @@ export default function App() {
               </div>
             )}
             {messages.map((m) => (
-              <div key={m.id} className={`bubble ${m.role}`}>
-                {m.text}
+              <div key={m.id} className={`message-group ${m.role}`}>
+                <div className={`bubble ${m.role}`}>{m.text}</div>
+                {m.role === "assistant" && <ToolTrace calls={m.calls} />}
               </div>
             ))}
-            {streaming && <div className="bubble assistant muted">Thinking...</div>}
+            {streaming && (
+              <div className="message-group assistant">
+                <div className="bubble assistant muted">Thinking...</div>
+                <ToolTrace calls={liveTrace} />
+              </div>
+            )}
+            <PreviewCard
+              preview={activePreview}
+              reconfirmation={activeReconfirmation}
+              disabled={streaming}
+              onConfirm={() => sendMessage("yes")}
+            />
             <div ref={endRef} />
           </div>
 
@@ -442,6 +535,14 @@ export default function App() {
             </button>
           </form>
         </section>
+
+        <CartSidebar
+          cart={cart}
+          latestOrder={latestOrder}
+          onClearCart={handleClearCart}
+          onCancelOrder={handleCancelOrder}
+          busy={sidebarBusy || streaming}
+        />
       </main>
 
       {showProfile && (
