@@ -6,10 +6,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.api import auth, cart, catalog, eval, health, orders
+from app.api import auth, cart, catalog, chat, eval, health, orders
 from app.config import Settings, get_settings
 from app.db import make_engine
 from app.errors import HTTP_STATUS, INVALID_INPUT, AppError
+from app.genie.llm import build_adapter
 from app.mcp_server import add_mcp
 from app.rate_limit import RateLimiter
 
@@ -45,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async_sessionmaker(app.state.engine, expire_on_commit=False) if app.state.engine else None
     )
     app.state.eval_token_limiter = RateLimiter(limit=60, seconds=60)
+    app.state.llm = build_adapter(settings)
     app.add_exception_handler(AppError, show_app_error)
     app.add_exception_handler(DataError, show_data_error)
     app.include_router(health.router)
@@ -53,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(cart.router)
     app.include_router(orders.router)
+    app.include_router(chat.router)
     app.state.mcp = add_mcp(app)
     return app
 

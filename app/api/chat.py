@@ -1,0 +1,255 @@
+"""Chat session and SSE streaming endpoints for Twiggy Genie."""
+
+from collections.abc import AsyncIterator
+from datetime import datetime
+from uuid import UUID
+
+import httpx2
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import CurrentUser, Session, Token
+from app.genie.agent import AgentEvent, run_turn_over_mcp
+from app.genie.llm import LLMMessage
+from app.genie.prompt import build_system_prompt
+from app.models import ChatMessage, ChatSession, Confirmation
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+
+class ChatSessionOut(BaseModel):
+    id: UUID
+    turn_no: int
+    clarification_used: bool
+    max_total: int | None
+    pending_confirmation_id: str | None
+    created_at: datetime
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    turn_no: int
+    role: str
+    content: dict
+    created_at: datetime
+
+
+class SendMessageRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+def _session_out(chat: ChatSession) -> ChatSessionOut:
+    return ChatSessionOut(
+        id=chat.id,
+        turn_no=chat.turn_no,
+        clarification_used=chat.clarification_used,
+        max_total=chat.max_total,
+        pending_confirmation_id=chat.pending_confirmation_id,
+        created_at=chat.created_at,
+    )
+
+
+async def _get_owned_session(session: AsyncSession, user_id: UUID, session_id: UUID) -> ChatSession:
+    chat = await session.scalar(
+        select(ChatSession).where(ChatSession.id == session_id, ChatSession.user_id == user_id)
+    )
+    if chat is None:
+        raise HTTPException(404, "Chat session not found")
+    return chat
+
+
+async def _load_history(session: AsyncSession, session_id: UUID, limit: int = 20) -> list[LLMMessage]:
+    rows = (
+        await session.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id, ChatMessage.role.in_(("user", "assistant")))
+            .order_by(ChatMessage.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    history: list[LLMMessage] = []
+    for row in reversed(rows):
+        text = row.content.get("text") if isinstance(row.content, dict) else ""
+        if text:
+            history.append(LLMMessage(role=row.role, content=str(text)))
+    return history
+
+
+@router.get("/sessions")
+async def list_sessions(user: CurrentUser, session: Session) -> list[ChatSessionOut]:
+    rows = (
+        await session.scalars(
+            select(ChatSession)
+            .where(ChatSession.user_id == user.id)
+            .order_by(ChatSession.created_at.desc())
+            .limit(20)
+        )
+    ).all()
+    return [_session_out(row) for row in rows]
+
+
+@router.post("/sessions", status_code=201)
+async def create_session(user: CurrentUser, session: Session) -> ChatSessionOut:
+    chat = ChatSession(user_id=user.id)
+    session.add(chat)
+    await session.commit()
+    await session.refresh(chat)
+    return _session_out(chat)
+
+
+@router.get("/sessions/{session_id}/messages")
+async def list_messages(
+    session_id: UUID, user: CurrentUser, session: Session
+) -> list[ChatMessageOut]:
+    await _get_owned_session(session, user.id, session_id)
+    rows = (
+        await session.scalars(
+            select(ChatMessage)
+            .where(ChatMessage.session_id == session_id)
+            .order_by(ChatMessage.id.asc())
+        )
+    ).all()
+    return [
+        ChatMessageOut(
+            id=row.id,
+            turn_no=row.turn_no,
+            role=row.role,
+            content=row.content,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+@router.post("/sessions/{session_id}/messages")
+async def send_message(
+    session_id: UUID,
+    body: SendMessageRequest,
+    request: Request,
+    user: CurrentUser,
+    token: Token,
+    session: Session,
+) -> StreamingResponse:
+    llm = request.app.state.llm
+    if llm is None:
+        raise HTTPException(
+            503,
+            "LLM provider is not configured. Set LLM_PRIMARY_PROVIDER, LLM_PRIMARY_MODEL, "
+            "and the matching API key.",
+        )
+
+    chat = await _get_owned_session(session, user.id, session_id)
+    history = await _load_history(session, chat.id)
+
+    chat.turn_no += 1
+    current_turn = chat.turn_no
+    session.add(
+        ChatMessage(
+            session_id=chat.id,
+            turn_no=current_turn,
+            role="user",
+            content={"text": body.message},
+        )
+    )
+    await session.commit()
+
+    awaiting_reconfirmation = False
+    if chat.pending_confirmation_id:
+        confirmation = await session.scalar(
+            select(Confirmation).where(Confirmation.id == chat.pending_confirmation_id)
+        )
+        if confirmation is not None and confirmation.status == "awaiting_reconfirmation":
+            awaiting_reconfirmation = True
+        elif confirmation is None or confirmation.status == "used":
+            chat.pending_confirmation_id = None
+            chat.pending_since_turn = None
+            chat.reconfirmation_since_turn = None
+            await session.commit()
+
+    system_prompt = build_system_prompt(
+        user,
+        clarification_used=chat.clarification_used,
+        max_total=chat.max_total,
+        pending_confirmation_id=chat.pending_confirmation_id,
+        awaiting_reconfirmation=awaiting_reconfirmation,
+    )
+
+    sessions_maker = request.app.state.sessions
+    transport = httpx2.ASGITransport(request.app)
+    mcp_url = "https://twiggy-local/mcp"
+
+    async def stream() -> AsyncIterator[str]:
+        trace: list[dict] = []
+        final_text: str | None = None
+        preview_id: str | None = None
+        reconfirmed_now = False
+        placed_now = False
+
+        try:
+            async for event in run_turn_over_mcp(
+                llm=llm,
+                mcp_url=mcp_url,
+                bearer_token=token or "",
+                system_prompt=system_prompt,
+                history=history,
+                user_text=body.message,
+                transport=transport,
+            ):
+                if event.type == "tool_result":
+                    trace.append(event.data)
+                elif event.type == "preview":
+                    preview = event.data.get("preview") or {}
+                    preview_id = preview.get("confirmation_id")
+                elif event.type == "reconfirmation":
+                    reconfirmed_now = True
+                elif event.type == "order_placed":
+                    placed_now = True
+                elif event.type == "message":
+                    final_text = event.data.get("text")
+                yield event.as_sse()
+        except Exception as exc:
+            yield AgentEvent("error", {"message": f"Chat failed: {exc}"}).as_sse()
+            yield AgentEvent("done", {}).as_sse()
+            return
+
+        async with sessions_maker() as db_session:
+            row = await db_session.scalar(select(ChatSession).where(ChatSession.id == session_id))
+            if row is not None:
+                if preview_id:
+                    row.pending_confirmation_id = preview_id
+                    row.pending_since_turn = current_turn
+                    row.reconfirmation_since_turn = None
+                if reconfirmed_now:
+                    row.reconfirmation_since_turn = current_turn
+                if placed_now:
+                    row.pending_confirmation_id = None
+                    row.pending_since_turn = None
+                    row.reconfirmation_since_turn = None
+                if trace:
+                    db_session.add(
+                        ChatMessage(
+                            session_id=row.id,
+                            turn_no=current_turn,
+                            role="tool",
+                            content={"calls": trace},
+                        )
+                    )
+                if final_text:
+                    db_session.add(
+                        ChatMessage(
+                            session_id=row.id,
+                            turn_no=current_turn,
+                            role="assistant",
+                            content={"text": final_text},
+                        )
+                    )
+                await db_session.commit()
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
