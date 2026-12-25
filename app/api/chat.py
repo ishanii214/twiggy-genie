@@ -13,6 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, Session, Token
 from app.genie.agent import AgentEvent, run_turn_over_mcp
+from app.genie.gate import (
+    GateState,
+    extract_max_total,
+    filter_tools_for_turn,
+    guard_tool_call,
+)
 from app.genie.llm import LLMMessage
 from app.genie.prompt import build_system_prompt
 from app.models import ChatMessage, ChatSession, Confirmation
@@ -146,6 +152,9 @@ async def send_message(
 
     chat.turn_no += 1
     current_turn = chat.turn_no
+    stated_cap = extract_max_total(body.message)
+    if stated_cap is not None:
+        chat.max_total = stated_cap
     session.add(
         ChatMessage(
             session_id=chat.id,
@@ -157,17 +166,29 @@ async def send_message(
     await session.commit()
 
     awaiting_reconfirmation = False
+    reconfirmation_id: str | None = None
     if chat.pending_confirmation_id:
         confirmation = await session.scalar(
             select(Confirmation).where(Confirmation.id == chat.pending_confirmation_id)
         )
         if confirmation is not None and confirmation.status == "awaiting_reconfirmation":
             awaiting_reconfirmation = True
+            reconfirmation_id = confirmation.reconfirmation_id
         elif confirmation is None or confirmation.status == "used":
             chat.pending_confirmation_id = None
             chat.pending_since_turn = None
             chat.reconfirmation_since_turn = None
             await session.commit()
+
+    gate_state = GateState(
+        current_turn=current_turn,
+        pending_confirmation_id=chat.pending_confirmation_id,
+        pending_since_turn=chat.pending_since_turn,
+        awaiting_reconfirmation=awaiting_reconfirmation,
+        reconfirmation_since_turn=chat.reconfirmation_since_turn,
+        reconfirmation_id=reconfirmation_id,
+        max_total=chat.max_total,
+    )
 
     system_prompt = build_system_prompt(
         user,
@@ -197,6 +218,10 @@ async def send_message(
                 history=history,
                 user_text=body.message,
                 transport=transport,
+                filter_tools=lambda tools: filter_tools_for_turn(tools, gate_state, body.message),
+                guard_tool=lambda name, args, allowed: guard_tool_call(
+                    name, args, allowed, gate_state, body.message
+                ),
             ):
                 if event.type == "tool_result":
                     trace.append(event.data)
@@ -228,6 +253,10 @@ async def send_message(
                     row.pending_confirmation_id = None
                     row.pending_since_turn = None
                     row.reconfirmation_since_turn = None
+                    row.max_total = None
+                    row.clarification_used = False
+                elif final_text and final_text.rstrip().endswith("?") and not preview_id:
+                    row.clarification_used = True
                 if trace:
                     db_session.add(
                         ChatMessage(
