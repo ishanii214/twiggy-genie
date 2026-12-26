@@ -62,14 +62,44 @@ export function streamOrderTracking(orderId, onStatus) {
 }
 
 /**
+ * Transcribe a recorded audio blob in any language via /api/chat/transcribe.
+ */
+export async function transcribeAudio(blob, language = "auto") {
+  const form = new FormData();
+  const ext = (blob.type || "audio/webm").includes("mp4")
+    ? "m4a"
+    : (blob.type || "").includes("ogg")
+      ? "ogg"
+      : "webm";
+  form.append("audio", blob, `voice.${ext}`);
+  if (language && language !== "auto") {
+    form.append("language", language);
+  }
+  const res = await fetch("/api/chat/transcribe", {
+    method: "POST",
+    credentials: "same-origin",
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || data.message || `Transcription failed (${res.status})`);
+  }
+  return data.text || "";
+}
+
+/**
  * Send a chat message and invoke onEvent({ type, ... }) for each SSE event.
  */
-export async function streamChatMessage(sessionId, message, onEvent) {
+export async function streamChatMessage(sessionId, message, onEvent, language = "auto") {
+  const body = { message };
+  if (language && language !== "auto") {
+    body.language = language;
+  }
   const res = await fetch(`/api/chat/sessions/${sessionId}/messages`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {

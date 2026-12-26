@@ -93,10 +93,12 @@ export default function CartSidebar({
 
         {cart && (
           <div className="cart-limits">
-            <span className="limit-chip ok">Diet: {cart.effective_diet}</span>
+            <span className="limit-chip ok">
+              Diet: {cart.effective_diet === "nonveg" ? "Non-veg" : cart.effective_diet.charAt(0).toUpperCase() + cart.effective_diet.slice(1)}
+            </span>
             {cart.effective_allergens?.length > 0 && (
               <span className="limit-chip warn">
-                No: {cart.effective_allergens.join(", ")}
+                No: {cart.effective_allergens.map((a) => a.replaceAll("_", " ")).join(", ")}
               </span>
             )}
           </div>
@@ -120,13 +122,26 @@ export default function CartSidebar({
             </span>
           </div>
 
-          <div className="tracker-progress-track">
-            <div
-              className={`tracker-progress-fill ${
-                latestOrder.status === "CANCELLED" ? "cancelled" : ""
-              }`}
-              style={{ width: `${progressPct}%` }}
-            />
+          <div className="tracker-progress-wrap">
+            <div className="tracker-progress-track">
+              <div
+                className={`tracker-progress-fill ${
+                  latestOrder.status === "CANCELLED" ? "cancelled" : ""
+                }`}
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            {latestOrder.status !== "CANCELLED" && (
+              <span
+                className="tracker-rider"
+                style={{ left: `calc(${progressPct}% - 10px)` }}
+                aria-hidden="true"
+              >
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+                  <path d="M5 17a3 3 0 1 0 2.83-4H10l2-4h3l1 2h2a2 2 0 0 1 2 2v1h-1a3 3 0 1 0-5.83 1H9.83A3 3 0 0 0 5 17Zm0 1a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm12 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z" />
+                </svg>
+              </span>
+            )}
           </div>
 
           <div className="side-restaurant">{latestOrder.restaurant_name}</div>

@@ -1,21 +1,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, streamChatMessage, streamOrderTracking } from "./api.js";
+import { api, streamChatMessage, streamOrderTracking, transcribeAudio } from "./api.js";
+import { BrandMark, PlateEmblem } from "./components/BrandEmblem.jsx";
 import CartSidebar from "./components/CartSidebar.jsx";
+import ConfettiBurst from "./components/ConfettiBurst.jsx";
 import DishResults from "./components/DishResults.jsx";
+import McpModal from "./components/McpModal.jsx";
 import PreviewCard from "./components/PreviewCard.jsx";
+import RichText from "./components/RichText.jsx";
+import SecurityModal from "./components/SecurityModal.jsx";
 import ToolTrace from "./components/ToolTrace.jsx";
 
 const CITIES = ["Bengaluru", "Chennai", "Delhi", "Hyderabad", "Mumbai", "Pune"];
-const DIETS = ["jain", "veg", "eggetarian", "nonveg"];
+const DIETS = [
+  { value: "jain", label: "Jain" },
+  { value: "veg", label: "Veg" },
+  { value: "eggetarian", label: "Eggetarian" },
+  { value: "nonveg", label: "Non-veg" },
+];
+const DIET_LABELS = Object.fromEntries(DIETS.map((d) => [d.value, d.label]));
 const ALLERGENS = [
-  "dairy",
-  "egg",
-  "fish",
-  "gluten",
-  "peanut",
-  "shellfish",
-  "soy",
-  "tree_nut",
+  { value: "dairy", label: "Dairy" },
+  { value: "egg", label: "Egg" },
+  { value: "fish", label: "Fish" },
+  { value: "gluten", label: "Gluten" },
+  { value: "peanut", label: "Peanut" },
+  { value: "shellfish", label: "Shellfish" },
+  { value: "soy", label: "Soy" },
+  { value: "tree_nut", label: "Tree nut" },
+];
+const formatAllergen = (value) => value.replaceAll("_", " ");
+
+const LANGUAGES = [
+  { code: "auto", label: "Any language", tts: "en-IN", promptName: "auto" },
+  { code: "en-IN", label: "English", tts: "en-IN", promptName: "English" },
+  { code: "hi-Latn", label: "Hinglish", tts: "en-IN", promptName: "Hinglish (Romanized Hindi-English)" },
+  { code: "hi-IN", label: "हिन्दी (Hindi)", tts: "hi-IN", promptName: "Hindi" },
+  { code: "te-IN", label: "తెలుగు (Telugu)", tts: "te-IN", promptName: "Telugu" },
+  { code: "ta-IN", label: "தமிழ் (Tamil)", tts: "ta-IN", promptName: "Tamil" },
+  { code: "kn-IN", label: "ಕನ್ನಡ (Kannada)", tts: "kn-IN", promptName: "Kannada" },
+  { code: "ml-IN", label: "മലയാളം (Malayalam)", tts: "ml-IN", promptName: "Malayalam" },
+  { code: "bn-IN", label: "বাংলা (Bengali)", tts: "bn-IN", promptName: "Bengali" },
+  { code: "mr-IN", label: "मराठी (Marathi)", tts: "mr-IN", promptName: "Marathi" },
+  { code: "gu-IN", label: "ગુજરાતી (Gujarati)", tts: "gu-IN", promptName: "Gujarati" },
+  { code: "pa-IN", label: "ਪੰਜਾਬੀ (Punjabi)", tts: "pa-IN", promptName: "Punjabi" },
+  { code: "ur-PK", label: "اردو (Urdu)", tts: "ur-PK", promptName: "Urdu" },
+  { code: "es-ES", label: "Español", tts: "es-ES", promptName: "Spanish" },
+  { code: "fr-FR", label: "Français", tts: "fr-FR", promptName: "French" },
+  { code: "de-DE", label: "Deutsch", tts: "de-DE", promptName: "German" },
+  { code: "ja-JP", label: "日本語", tts: "ja-JP", promptName: "Japanese" },
+  { code: "ar-SA", label: "العربية", tts: "ar-SA", promptName: "Arabic" },
 ];
 
 const ACTIVE_STEP_LABELS = {
@@ -29,38 +62,42 @@ const ACTIVE_STEP_LABELS = {
   cancel_order: "Cancelling your order…",
 };
 
-function BrandLogo({ size = 28 }) {
-  return (
-    <span className="brand-mark" style={{ width: size, height: size }}>
-      <svg viewBox="0 0 24 24" width={size * 0.6} height={size * 0.6} fill="none">
-        <path
-          d="M12 3.2c-2.9 3.1-5.8 6-5.8 9.8a5.8 5.8 0 0 0 11.6 0c0-3.8-2.9-6.7-5.8-9.8Z"
-          fill="currentColor"
-        />
-        <path
-          d="M12 10.6c-1.2 1.2-2.2 2.3-2.2 3.7a2.2 2.2 0 1 0 4.4 0c0-1.4-1-2.5-2.2-3.7Z"
-          fill="#ffedd5"
-        />
-      </svg>
-    </span>
-  );
-}
+const SHOWCASE_CARDS = [
+  {
+    image: "/images/hero-thali.jpg",
+    title: "Crispy Masala Dosa",
+    tag: "Veg · South Indian",
+    note: "Verified peanut-free in 18 min",
+  },
+  {
+    image: "/images/hero-biryani.jpg",
+    title: "Saffron Paneer Biryani",
+    tag: "120+ Restaurants",
+    note: "Hard guardrails across 6 cities",
+  },
+  {
+    image: "/images/hero-curry.jpg",
+    title: "Paneer Butter Masala",
+    tag: "2-Step Checkout",
+    note: "Explicit yes · ₹2k re-confirm",
+  },
+];
 
 function getTimeGreeting() {
   const hour = new Date().getHours();
   if (hour >= 5 && hour < 11) {
-    return { title: "Good morning", subtitle: "Ready for a quick, safe breakfast?" };
+    return { title: "Good morning", subtitle: "Start the day with something warm and safe." };
   }
   if (hour >= 11 && hour < 16) {
-    return { title: "Good afternoon", subtitle: "Let's find something delicious for lunch." };
+    return { title: "Good afternoon", subtitle: "Curated lunch spots filtered strictly for you." };
   }
   if (hour >= 16 && hour < 19) {
-    return { title: "Snack time", subtitle: "Craving evening bites or chai snacks?" };
+    return { title: "Evening cravings", subtitle: "Crispy snacks and chai-time plates nearby." };
   }
   if (hour >= 19 && hour < 23) {
-    return { title: "Good evening", subtitle: "What should Genie order for dinner?" };
+    return { title: "Good evening", subtitle: "What should Genie order for dinner tonight?" };
   }
-  return { title: "Late-night cravings?", subtitle: "Let's see what's still open and safe." };
+  return { title: "Late-night bites", subtitle: "Open kitchens only, checked against your diet." };
 }
 
 function getStarterPrompts(user) {
@@ -86,6 +123,14 @@ function AuthView({ onSignedIn }) {
   const [budget, setBudget] = useState(500);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setActiveSlide((prev) => (prev + 1) % SHOWCASE_CARDS.length);
+    }, 4200);
+    return () => clearInterval(id);
+  }, []);
 
   const toggleAllergen = (item) =>
     setAllergens((prev) =>
@@ -122,55 +167,80 @@ function AuthView({ onSignedIn }) {
     <div className="auth-layout">
       <section className="auth-hero">
         <div className="auth-brand">
-          <BrandLogo size={38} />
+          <BrandMark size={36} />
           <div>
             <strong>Twiggy Genie</strong>
-            <span>Food ordering over MCP</span>
+            <span>Fine dining meets remote MCP</span>
           </div>
         </div>
 
-        <div className="hero-copy">
-          <h1>Order food safely from any AI assistant.</h1>
+        <div className="hero-collage">
+          {SHOWCASE_CARDS.map((card, idx) => (
+            <button
+              key={card.title}
+              type="button"
+              className={`collage-card card-${idx} ${activeSlide === idx ? "active" : ""}`}
+              onClick={() => setActiveSlide(idx)}
+            >
+              <img src={card.image} alt={card.title} />
+              <div className="collage-shade">
+                <span className="collage-tag">{card.tag}</span>
+                <strong>{card.title}</strong>
+                <span className="collage-note">{card.note}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <div className="hero-bottom">
+          <h1>Welcome to Twiggy Genie</h1>
           <p>
-            Search menus across 6 cities, edit your cart in plain English or Hinglish,
-            and check out with hard guardrails enforced in code — never just the prompt.
+            Order in plain English or Hinglish from our chat, Claude, or Cursor.
+            Allergens, diets, and spending caps are enforced in server code on every call.
           </p>
-        </div>
-
-        <div className="hero-preview">
-          <div className="mini-msg user">
-            “300 ke andar spicy veg dinner, no peanuts”
-          </div>
-          <div className="mini-msg genie">
-            Found 4 peanut-free veg spots arriving under 30 min. Preview ready — reply{" "}
-            <strong>yes</strong> to place your order.
-          </div>
-        </div>
-
-        <div className="hero-badges">
-          <div className="hero-badge">
-            <strong>Zero-trust safety</strong>
-            <span>Diet & allergen checks in Python</span>
-          </div>
-          <div className="hero-badge">
-            <strong>2-step checkout</strong>
-            <span>Re-confirms orders above ₹2,000</span>
-          </div>
-          <div className="hero-badge">
-            <strong>Remote MCP</strong>
-            <span>Works in Claude, Cursor & Inspector</span>
+          <div className="slide-dots">
+            {SHOWCASE_CARDS.map((c, idx) => (
+              <button
+                key={c.title}
+                type="button"
+                aria-label={c.title}
+                className={activeSlide === idx ? "slide-dot active" : "slide-dot"}
+                onClick={() => setActiveSlide(idx)}
+              />
+            ))}
           </div>
         </div>
       </section>
 
       <section className="auth-form-pane">
         <form className="auth-card" onSubmit={submit}>
-          <div>
-            <h2>{mode === "login" ? "Welcome back" : "Create your profile"}</h2>
+          <div className="auth-card-head">
+            <PlateEmblem size={58} />
+            <h2>{mode === "login" ? "Welcome Back" : "Create Account"}</h2>
             <p className="subtitle">
-              {mode === "login"
-                ? "Sign in to chat with Genie and track live orders."
-                : "Your diet, allergens, and budget are enforced on every tool call."}
+              {mode === "login" ? (
+                <>
+                  Sign in to continue ordering safely — or{" "}
+                  <button
+                    type="button"
+                    className="inline-link"
+                    onClick={() => setMode("signup")}
+                  >
+                    create a new account
+                  </button>
+                </>
+              ) : (
+                <>
+                  Set your dietary guardrails once — already registered?{" "}
+                  <button
+                    type="button"
+                    className="inline-link"
+                    onClick={() => setMode("login")}
+                  >
+                    sign in
+                  </button>
+                </>
+              )}
             </p>
           </div>
 
@@ -250,8 +320,8 @@ function AuthView({ onSignedIn }) {
                   Diet
                   <select value={diet} onChange={(e) => setDiet(e.target.value)}>
                     {DIETS.map((d) => (
-                      <option key={d} value={d}>
-                        {d}
+                      <option key={d.value} value={d.value}>
+                        {d.label}
                       </option>
                     ))}
                   </select>
@@ -271,12 +341,12 @@ function AuthView({ onSignedIn }) {
                 <div className="chip-grid">
                   {ALLERGENS.map((item) => (
                     <button
-                      key={item}
+                      key={item.value}
                       type="button"
-                      className={allergens.includes(item) ? "chip selected" : "chip"}
-                      onClick={() => toggleAllergen(item)}
+                      className={allergens.includes(item.value) ? "chip selected" : "chip"}
+                      onClick={() => toggleAllergen(item.value)}
                     >
-                      {item}
+                      {item.label}
                     </button>
                   ))}
                 </div>
@@ -285,12 +355,12 @@ function AuthView({ onSignedIn }) {
           )}
 
           {error && <p className="error-text">{error}</p>}
-          <button className="primary-btn lg" type="submit" disabled={busy}>
+          <button className="primary-btn lg pill-cta" type="submit" disabled={busy}>
             {busy
               ? "Please wait…"
               : mode === "login"
-                ? "Sign in to Twiggy Genie"
-                : "Create account & start"}
+                ? "Sign in"
+                : "Get started"}
           </button>
         </form>
       </section>
@@ -337,14 +407,20 @@ function ProfileModal({ user, onClose, onSaved }) {
     <div className="modal-backdrop" onClick={onClose}>
       <form
         className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Delivery and diet profile"
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-head">
-          <h2>Safety & delivery profile</h2>
-          <p className="subtitle">
-            Every search, cart update, and order enforces these limits.
-          </p>
+        <div className="modal-head-row">
+          <div>
+            <span className="modal-kicker">Safety Guardrails</span>
+            <h2>Delivery & diet profile</h2>
+          </div>
+          <button type="button" className="icon-close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
         </div>
         <div className="grid-2">
           <label>
@@ -361,8 +437,8 @@ function ProfileModal({ user, onClose, onSaved }) {
             Diet
             <select value={diet} onChange={(e) => setDiet(e.target.value)}>
               {DIETS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
+                <option key={d.value} value={d.value}>
+                  {d.label}
                 </option>
               ))}
             </select>
@@ -390,12 +466,12 @@ function ProfileModal({ user, onClose, onSaved }) {
           <div className="chip-grid">
             {ALLERGENS.map((item) => (
               <button
-                key={item}
+                key={item.value}
                 type="button"
-                className={allergens.includes(item) ? "chip selected" : "chip"}
-                onClick={() => toggleAllergen(item)}
+                className={allergens.includes(item.value) ? "chip selected" : "chip"}
+                onClick={() => toggleAllergen(item.value)}
               >
-                {item}
+                {item.label}
               </button>
             ))}
           </div>
@@ -423,6 +499,8 @@ export default function App() {
   const [streaming, setStreaming] = useState(false);
   const [activeStep, setActiveStep] = useState("");
   const [showProfile, setShowProfile] = useState(false);
+  const [showMcp, setShowMcp] = useState(false);
+  const [showSecurity, setShowSecurity] = useState(false);
   const [mobileDrawer, setMobileDrawer] = useState(false);
   const [chatError, setChatError] = useState("");
   const [cart, setCart] = useState(null);
@@ -433,31 +511,45 @@ export default function App() {
   const [liveTrace, setLiveTrace] = useState([]);
   const [sidebarBusy, setSidebarBusy] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [language, setLanguage] = useState("auto");
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState("");
+  const [celebrate, setCelebrate] = useState(false);
   const lastStatusRef = useRef(null);
+  const mayHaveOrdersRef = useRef(true);
+  const recorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const chunksRef = useRef([]);
+  const recordTimerRef = useRef(null);
   const recognitionRef = useRef(null);
   const endRef = useRef(null);
 
-  const supportsVoiceIn = useMemo(
-    () =>
-      typeof window !== "undefined" &&
-      Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
-    []
+  const activeLang = useMemo(
+    () => LANGUAGES.find((l) => l.code === language) || LANGUAGES[0],
+    [language]
   );
   const greeting = useMemo(() => getTimeGreeting(), []);
 
-  const refreshSidebar = useCallback(async () => {
+  const refreshSidebar = useCallback(async ({ forceOrders = false } = {}) => {
     try {
       setCart(await api.getCart());
     } catch {
       // Ignore transient cart fetch errors.
     }
-    try {
-      const order = await api.latestOrder();
-      setLatestOrder(order);
-      lastStatusRef.current = `${order.order_id}:${order.status}`;
-    } catch {
-      setLatestOrder(null);
+    if (forceOrders || mayHaveOrdersRef.current) {
+      try {
+        const order = await api.latestOrder();
+        setLatestOrder(order);
+        mayHaveOrdersRef.current = true;
+        lastStatusRef.current = `${order.order_id}:${order.status}`;
+      } catch (err) {
+        if (err.status === 404) {
+          mayHaveOrdersRef.current = false;
+        }
+        setLatestOrder(null);
+      }
     }
     try {
       setUsualOrders(await api.usualOrders());
@@ -523,15 +615,12 @@ export default function App() {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streaming, liveTrace, activePreview, activeReconfirmation]);
 
-  // Live order tracking pushed over SSE into both sidebar and chat feed (G3).
+  // Single SSE connection per order from PLACED to DELIVERED (1 DB read).
   const activeOrderId = latestOrder?.order_id;
-  const activeOrderStatus = latestOrder?.status;
+  const activeOrderDone =
+    latestOrder?.status === "DELIVERED" || latestOrder?.status === "CANCELLED";
   useEffect(() => {
-    if (
-      !activeOrderId ||
-      activeOrderStatus === "DELIVERED" ||
-      activeOrderStatus === "CANCELLED"
-    ) {
+    if (!activeOrderId || activeOrderDone) {
       return;
     }
     return streamOrderTracking(activeOrderId, (updated) => {
@@ -549,7 +638,7 @@ export default function App() {
       }
       lastStatusRef.current = key;
     });
-  }, [activeOrderId, activeOrderStatus]);
+  }, [activeOrderId, activeOrderDone]);
 
   const speak = useCallback(
     (text) => {
@@ -557,13 +646,13 @@ export default function App() {
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = "en-IN";
+        utter.lang = activeLang.tts || "en-IN";
         window.speechSynthesis.speak(utter);
       } catch {
         // Ignore speech synthesis errors.
       }
     },
-    [voiceEnabled]
+    [voiceEnabled, activeLang]
   );
 
   const sendMessage = async (textToSend) => {
@@ -571,8 +660,9 @@ export default function App() {
     if (!text || !sessionId || streaming) return;
     setInput("");
     setChatError("");
+    setVoiceError("");
     setStreaming(true);
-    setActiveStep("Thinking…");
+    setActiveStep("Understanding request…");
     setLiveTrace([]);
 
     setMessages((prev) => [
@@ -581,72 +671,208 @@ export default function App() {
     ]);
 
     const turnCalls = [];
+    let placedThisTurn = false;
     try {
-      await streamChatMessage(sessionId, text, (event) => {
-        if (event.type === "tool_call") {
-          setActiveStep(ACTIVE_STEP_LABELS[event.name] || `Calling ${event.name}…`);
-        } else if (event.type === "tool_result") {
-          turnCalls.push(event);
-          setLiveTrace([...turnCalls]);
-        } else if (event.type === "preview") {
-          setActivePreview(event.preview);
-          setActiveReconfirmation(null);
-        } else if (event.type === "reconfirmation") {
-          setActiveReconfirmation(event.placement);
-        } else if (event.type === "order_placed") {
-          setActivePreview(null);
-          setActiveReconfirmation(null);
-        } else if (event.type === "message") {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              text: event.text,
-              calls: [...turnCalls],
-            },
-          ]);
-          setLiveTrace([]);
-          setActiveStep("");
-          speak(event.text);
-        } else if (event.type === "error") {
-          setChatError(event.message || "Something went wrong.");
-        }
-      });
+      await streamChatMessage(
+        sessionId,
+        text,
+        (event) => {
+          if (event.type === "tool_call") {
+            setActiveStep(ACTIVE_STEP_LABELS[event.name] || `Calling ${event.name}…`);
+          } else if (event.type === "tool_result") {
+            turnCalls.push(event);
+            setLiveTrace([...turnCalls]);
+            if (event.name === "add_to_cart" && !event.is_error) {
+              if (event.result?.cart) {
+                setCart(event.result.cart);
+              }
+              setActivePreview(null);
+              setActiveReconfirmation(null);
+            } else if (event.name === "preview_order" && event.is_error) {
+              setActivePreview(null);
+              setActiveReconfirmation(null);
+            }
+          } else if (event.type === "preview") {
+            setActivePreview(event.preview);
+            setActiveReconfirmation(null);
+          } else if (event.type === "reconfirmation") {
+            setActiveReconfirmation(event.placement);
+          } else if (event.type === "order_placed") {
+            placedThisTurn = true;
+            setActivePreview(null);
+            setActiveReconfirmation(null);
+            setCelebrate(true);
+            setTimeout(() => setCelebrate(false), 2600);
+          } else if (event.type === "message") {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `a-${Date.now()}`,
+                role: "assistant",
+                text: event.text,
+                calls: [...turnCalls],
+              },
+            ]);
+            setLiveTrace([]);
+            setActiveStep("");
+            speak(event.text);
+          } else if (event.type === "error") {
+            setChatError(event.message || "Something went wrong.");
+          }
+        },
+        activeLang.promptName
+      );
     } catch (err) {
       setChatError(err.message);
     } finally {
       setStreaming(false);
       setActiveStep("");
-      await refreshSidebar();
+      await refreshSidebar({ forceOrders: placedThisTurn });
     }
   };
 
-  const toggleVoiceInput = () => {
-    if (!supportsVoiceIn) return;
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+  const stopMediaTracks = () => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  };
+
+  const startWebSpeechFallback = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      setVoiceError(
+        "Voice input isn't supported in this browser. Try Chrome/Edge or press Win+H for dictation."
+      );
       return;
     }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const rec = new SR();
-    rec.lang = "en-IN";
-    rec.interimResults = false;
+    rec.lang = activeLang.tts || "en-IN";
+    rec.interimResults = true;
     rec.maxAlternatives = 1;
     rec.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || "";
-      if (transcript) {
-        setInput(transcript);
+      let transcript = "";
+      let isFinal = false;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        transcript += event.results[i][0].transcript;
+        if (event.results[i].isFinal) isFinal = true;
+      }
+      if (transcript) setInput(transcript);
+      if (isFinal && transcript.trim()) {
+        setListening(false);
         sendMessage(transcript);
       }
     };
-    rec.onerror = () => setListening(false);
+    rec.onerror = (event) => {
+      setListening(false);
+      const msgs = {
+        "not-allowed": "Microphone permission denied — allow mic access in your browser bar.",
+        "service-not-allowed": "Microphone service blocked by browser settings.",
+        "audio-capture": "No microphone found. Check your audio input device.",
+        "no-speech": "No speech detected — tap the mic and speak closer.",
+        network: "Browser speech service failed (network error). Try typing or allowing server voice.",
+      };
+      setVoiceError(msgs[event.error] || `Voice error: ${event.error}`);
+    };
     rec.onend = () => setListening(false);
     recognitionRef.current = rec;
     setListening(true);
     rec.start();
   };
+
+  const toggleVoiceInput = async () => {
+    setVoiceError("");
+    if (transcribing) return;
+
+    // Stop active recording -> transcribe via Gemini/Whisper backend.
+    if (listening) {
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+        return;
+      }
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+        setListening(false);
+        return;
+      }
+    }
+
+    // Prefer MediaRecorder + server transcription (works across browsers & ALL world languages).
+    if (typeof window !== "undefined" && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        streamRef.current = stream;
+        const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+        const mimeType = preferred.find((m) => MediaRecorder.isTypeSupported?.(m)) || "";
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+
+        chunksRef.current = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+        };
+        recorder.onstop = async () => {
+          stopMediaTracks();
+          setListening(false);
+          const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+          chunksRef.current = [];
+          if (blob.size < 400) {
+            setVoiceError("Recording was too short — tap the mic, speak, then tap again to send.");
+            return;
+          }
+          setTranscribing(true);
+          try {
+            const transcript = await transcribeAudio(blob, activeLang.promptName);
+            if (!transcript.trim()) {
+              setVoiceError("No clear speech detected — please try again closer to the mic.");
+              return;
+            }
+            setInput(transcript);
+            await sendMessage(transcript);
+          } catch (err) {
+            setVoiceError(err.message || "Could not transcribe audio.");
+          } finally {
+            setTranscribing(false);
+          }
+        };
+
+        recorderRef.current = recorder;
+        setRecordSeconds(0);
+        setListening(true);
+        recorder.start();
+        recordTimerRef.current = setInterval(() => {
+          setRecordSeconds((s) => s + 1);
+        }, 1000);
+      } catch (err) {
+        stopMediaTracks();
+        setListening(false);
+        if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+          setVoiceError("Microphone access denied — allow microphone permission in your browser.");
+        } else if (err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError") {
+          setVoiceError("No microphone detected. Please connect a mic or press Win+H to dictate.");
+        } else {
+          startWebSpeechFallback();
+        }
+      }
+      return;
+    }
+
+    startWebSpeechFallback();
+  };
+
+  useEffect(() => {
+    return () => {
+      stopMediaTracks();
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch {}
+      }
+    };
+  }, []);
 
   const handleNewChat = async () => {
     const fresh = await api.createSession();
@@ -684,6 +910,8 @@ export default function App() {
 
   const handleLogout = async () => {
     await api.logout();
+    mayHaveOrdersRef.current = true;
+    lastStatusRef.current = null;
     setUser(null);
     setSessionId(null);
     setMessages([]);
@@ -697,8 +925,8 @@ export default function App() {
   if (loading) {
     return (
       <div className="center-note">
-        <BrandLogo size={38} />
-        <span>Loading Twiggy Genie…</span>
+        <PlateEmblem size={58} />
+        <span>Preparing your table…</span>
       </div>
     );
   }
@@ -712,17 +940,21 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <ConfettiBurst active={celebrate} />
+
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand-inline">
-            <BrandLogo size={30} />
+            <BrandMark size={30} />
             <strong>Twiggy Genie</strong>
           </div>
           <div className="profile-pills">
             <span className="pill">{user.city}</span>
-            <span className="pill safe">{user.diet}</span>
+            <span className="pill safe">{DIET_LABELS[user.diet] || user.diet}</span>
             {user.allergens.length > 0 && (
-              <span className="pill warn">No: {user.allergens.join(", ")}</span>
+              <span className="pill warn">
+                No: {user.allergens.map(formatAllergen).join(", ")}
+              </span>
             )}
           </div>
         </div>
@@ -733,6 +965,20 @@ export default function App() {
             onClick={() => setMobileDrawer(true)}
           >
             Cart {cartCount > 0 ? `(${cartCount})` : ""}
+          </button>
+          <button
+            type="button"
+            className="ghost-btn sm accent-outline"
+            onClick={() => setShowMcp(true)}
+          >
+            Use your AI
+          </button>
+          <button
+            type="button"
+            className="ghost-btn sm"
+            onClick={() => setShowSecurity(true)}
+          >
+            Security
           </button>
           <button
             type="button"
@@ -763,16 +1009,22 @@ export default function App() {
           <div className="message-list">
             {messages.length === 0 && (
               <div className="hero-empty">
-                <BrandLogo size={48} />
+                <div className="empty-gallery">
+                  {SHOWCASE_CARDS.map((card) => (
+                    <div key={card.title} className="empty-photo">
+                      <img src={card.image} alt={card.title} />
+                    </div>
+                  ))}
+                </div>
                 <h2>
                   {greeting.title}
                   {user.name ? `, ${user.name}` : ""}
                 </h2>
                 <p>{greeting.subtitle}</p>
                 <div className="safety-strip">
-                  Guardrails active: <strong>{user.diet}</strong>
+                  Guardrails active: <strong>{DIET_LABELS[user.diet] || user.diet}</strong>
                   {user.allergens.length > 0
-                    ? ` · avoiding ${user.allergens.join(", ")}`
+                    ? ` · avoiding ${user.allergens.map(formatAllergen).join(", ")}`
                     : ""}
                   {` · ${user.city} · ₹${user.default_budget} default budget`}
                 </div>
@@ -815,11 +1067,14 @@ export default function App() {
               }
               return (
                 <div key={m.id} className={`message-group ${m.role}`}>
-                  <div className={`bubble ${m.role}`}>{m.text}</div>
+                  <div className={`bubble ${m.role}`}>
+                    {m.role === "assistant" ? <RichText text={m.text} /> : m.text}
+                  </div>
                   {m.role === "assistant" && (
                     <>
                       <DishResults
                         calls={m.calls}
+                        assistantText={m.text}
                         disabled={streaming}
                         onAddDish={(dish) =>
                           sendMessage(`Add ${dish.name} (${dish.dish_id}) to my cart`)
@@ -842,7 +1097,18 @@ export default function App() {
                   </span>
                   <span>{activeStep || "Thinking…"}</span>
                 </div>
-                <ToolTrace calls={liveTrace} />
+                {liveTrace.length > 0 && (
+                  <div className="live-step-pills">
+                    {liveTrace.map((t, i) => (
+                      <span
+                        key={i}
+                        className={`live-step-chip ${t.is_error ? "err" : "ok"}`}
+                      >
+                        {t.is_error ? "✕" : "✓"} {t.name.replaceAll("_", " ")}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -861,6 +1127,28 @@ export default function App() {
           </div>
 
           {chatError && <div className="error-banner">{chatError}</div>}
+          {voiceError && (
+            <div className="voice-banner error">
+              <span>{voiceError}</span>
+              <button
+                type="button"
+                className="banner-dismiss"
+                onClick={() => setVoiceError("")}
+              >
+                ×
+              </button>
+            </div>
+          )}
+          {(listening || transcribing) && (
+            <div className="voice-banner active">
+              <span className="status-event-dot" />
+              <span>
+                {transcribing
+                  ? "Transcribing your voice…"
+                  : `Listening (${Math.floor(recordSeconds / 60)}:${String(recordSeconds % 60).padStart(2, "0")}) — tap mic again to send`}
+              </span>
+            </div>
+          )}
 
           <form
             className="composer"
@@ -869,14 +1157,25 @@ export default function App() {
               sendMessage(input);
             }}
           >
-            {supportsVoiceIn && (
-              <button
-                type="button"
-                className={`mic-btn ${listening ? "listening" : ""}`}
-                onClick={toggleVoiceInput}
-                disabled={streaming}
-                title={listening ? "Stop listening" : "Voice order (speech in)"}
-              >
+            <button
+              type="button"
+              className={`mic-btn ${listening ? "listening" : ""} ${transcribing ? "busy" : ""}`}
+              onClick={toggleVoiceInput}
+              disabled={streaming || transcribing}
+              aria-label={listening ? "Stop recording and send" : "Speak your order"}
+              title={
+                transcribing
+                  ? "Transcribing…"
+                  : listening
+                    ? "Tap to stop & transcribe"
+                    : "Voice order — speak in any language"
+              }
+            >
+              {listening ? (
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <rect x="6" y="6" width="12" height="12" rx="3" />
+                </svg>
+              ) : (
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
                   <rect
                     x="9"
@@ -894,19 +1193,33 @@ export default function App() {
                     strokeLinecap="round"
                   />
                 </svg>
-              </button>
-            )}
+              )}
+            </button>
+            <select
+              className="lang-select"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              aria-label="Preferred language"
+              title="Voice & reply language (supports any language)"
+              disabled={streaming || listening || transcribing}
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask in English or Hinglish — e.g. '300 ke andar spicy veg dinner'…"
-              disabled={streaming}
+              placeholder="Ask or speak in any language — English, हिन्दी, తెలుగు, தமிழ், Español…"
+              disabled={streaming || transcribing}
             />
             <button
-              className="primary-btn"
+              className="primary-btn pill-cta"
               type="submit"
-              disabled={streaming || !input.trim()}
+              disabled={streaming || transcribing || !input.trim()}
             >
               Send
             </button>
@@ -946,6 +1259,10 @@ export default function App() {
           onSaved={setUser}
         />
       )}
+
+      {showMcp && <McpModal user={user} onClose={() => setShowMcp(false)} />}
+
+      {showSecurity && <SecurityModal onClose={() => setShowSecurity(false)} />}
     </div>
   );
 }

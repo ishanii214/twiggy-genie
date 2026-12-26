@@ -1,4 +1,15 @@
-function extractDishes(calls) {
+function pickDishImage(dishName) {
+  const n = (dishName || "").toLowerCase();
+  if (n.includes("dosa") || n.includes("idli") || n.includes("vada") || n.includes("uttapam") || n.includes("puri") || n.includes("chaat")) {
+    return "/images/hero-thali.jpg";
+  }
+  if (n.includes("biryani") || n.includes("pulao") || n.includes("rice") || n.includes("fried rice")) {
+    return "/images/hero-biryani.jpg";
+  }
+  return "/images/hero-curry.jpg";
+}
+
+function extractDishes(calls, assistantText = "") {
   if (!calls || calls.length === 0) return [];
   const items = [];
   const seen = new Set();
@@ -8,7 +19,7 @@ function extractDishes(calls) {
 
     if (call.name === "search_restaurants") {
       for (const rest of call.result.restaurants || []) {
-        for (const dish of (rest.matching_dishes || []).slice(0, 2)) {
+        for (const dish of (rest.matching_dishes || []).slice(0, 3)) {
           if (seen.has(dish.dish_id)) continue;
           seen.add(dish.dish_id);
           items.push({ ...dish, restaurant_name: rest.name });
@@ -23,7 +34,23 @@ function extractDishes(calls) {
       }
     }
   }
-  return items.slice(0, 6);
+  const text = (assistantText || "").toLowerCase();
+  if (text) {
+    const score = (d) =>
+      (text.includes(d.dish_id.toLowerCase()) ? 2 : 0) +
+      (text.includes(d.name.toLowerCase()) ? 1 : 0);
+    items.sort((a, b) => score(b) - score(a));
+  }
+  const perRest = new Map();
+  const picked = [];
+  for (const item of items) {
+    const count = perRest.get(item.restaurant_name) || 0;
+    if (count >= 2 && items.length > 6) continue;
+    perRest.set(item.restaurant_name, count + 1);
+    picked.push(item);
+    if (picked.length === 6) break;
+  }
+  return picked;
 }
 
 function SpiceMeter({ level }) {
@@ -40,45 +67,49 @@ function SpiceMeter({ level }) {
   );
 }
 
-export default function DishResults({ calls, onAddDish, disabled }) {
-  const dishes = extractDishes(calls);
+export default function DishResults({ calls, assistantText, onAddDish, disabled }) {
+  const dishes = extractDishes(calls, assistantText);
   if (dishes.length === 0) return null;
 
   return (
     <div className="dish-grid">
       {dishes.map((dish) => (
         <div key={dish.dish_id} className="dish-card">
-          <div className="dish-card-top">
-            <div className="dish-indicators">
-              <span
-                className={`diet-mark ${dish.veg_type}`}
-                title={dish.veg_type}
-              />
-              {dish.jain_friendly && <span className="jain-pill">Jain</span>}
-              <code className="dish-id">{dish.dish_id}</code>
+          <div className="dish-media">
+            <img src={pickDishImage(dish.name)} alt={dish.name} loading="lazy" />
+            <div className="dish-media-overlay">
+              <div className="dish-indicators">
+                <span className={`diet-mark ${dish.veg_type}`} title={dish.veg_type} />
+                {dish.jain_friendly && <span className="jain-pill">Jain</span>}
+              </div>
+              <span className="dish-price-chip">₹{dish.price}</span>
             </div>
-            <span className="dish-price">₹{dish.price}</span>
           </div>
 
-          <div className="dish-name">{dish.name}</div>
-          {dish.restaurant_name && (
-            <div className="dish-rest">{dish.restaurant_name}</div>
-          )}
-
-          <div className="dish-card-bottom">
-            <div className="dish-stats">
-              <span>{dish.eta_minutes} min</span>
-              <span className="dot-sep">·</span>
-              <SpiceMeter level={dish.spice_level} />
+          <div className="dish-body">
+            <div className="dish-title-row">
+              <div className="dish-name">{dish.name}</div>
+              <code className="dish-id">{dish.dish_id}</code>
             </div>
-            <button
-              type="button"
-              className="add-pill-btn"
-              disabled={disabled}
-              onClick={() => onAddDish(dish)}
-            >
-              + Add
-            </button>
+            {dish.restaurant_name && (
+              <div className="dish-rest">{dish.restaurant_name}</div>
+            )}
+
+            <div className="dish-card-bottom">
+              <div className="dish-stats">
+                <span>{dish.eta_minutes} min</span>
+                <span className="dot-sep">·</span>
+                <SpiceMeter level={dish.spice_level} />
+              </div>
+              <button
+                type="button"
+                className="add-pill-btn"
+                disabled={disabled}
+                onClick={() => onAddDish(dish)}
+              >
+                + Add
+              </button>
+            </div>
           </div>
         </div>
       ))}
