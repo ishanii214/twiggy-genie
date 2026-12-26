@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, streamChatMessage } from "./api.js";
+import { api, streamChatMessage, streamOrderTracking } from "./api.js";
 import CartSidebar from "./components/CartSidebar.jsx";
 import PreviewCard from "./components/PreviewCard.jsx";
 import ToolTrace from "./components/ToolTrace.jsx";
@@ -370,6 +370,17 @@ export default function App() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, streaming, liveTrace, activePreview, activeReconfirmation]);
+
+  const activeOrderId = latestOrder?.order_id;
+  const activeOrderStatus = latestOrder?.status;
+  useEffect(() => {
+    if (!activeOrderId || activeOrderStatus === "DELIVERED" || activeOrderStatus === "CANCELLED") {
+      return;
+    }
+    return streamOrderTracking(activeOrderId, (updated) => {
+      setLatestOrder(updated);
+    });
+  }, [activeOrderId, activeOrderStatus]);
 
   const sendMessage = async (textToSend) => {
     const text = textToSend.trim();

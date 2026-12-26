@@ -39,6 +39,28 @@ export const api = {
 };
 
 /**
+ * Subscribe to live deterministic status transitions for an order (one DB read).
+ */
+export function streamOrderTracking(orderId, onStatus) {
+  const source = new EventSource(`/api/orders/${orderId}/events`, {
+    withCredentials: true,
+  });
+  source.addEventListener("status", (event) => {
+    try {
+      const parsed = JSON.parse(event.data);
+      onStatus(parsed);
+      if (parsed.status === "DELIVERED" || parsed.status === "CANCELLED") {
+        source.close();
+      }
+    } catch {
+      // Ignore malformed SSE event.
+    }
+  });
+  source.onerror = () => source.close();
+  return () => source.close();
+}
+
+/**
  * Send a chat message and invoke onEvent({ type, ... }) for each SSE event.
  */
 export async function streamChatMessage(sessionId, message, onEvent) {

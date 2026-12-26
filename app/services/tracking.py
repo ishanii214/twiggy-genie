@@ -83,3 +83,38 @@ async def cancel_order(session: AsyncSession, user: User, order_id: str) -> Orde
     order.cancelled_at = now
     await session.commit()
     return await describe(session, order, now)
+
+
+def snapshot_at(
+    *,
+    order_id: str,
+    restaurant_name: str,
+    total: int,
+    eta_minutes: int,
+    placed_at: datetime,
+    cancelled_at: datetime | None,
+    now: datetime,
+) -> OrderTracking:
+    """Compute an OrderTracking snapshot purely from timestamps (no DB query)."""
+    timeline = build_timeline(placed_at, cancelled_at, now)
+    reached = [step.status for step in timeline if step.reached] or ["PLACED"]
+    return OrderTracking(
+        order_id=order_id,
+        restaurant_name=restaurant_name,
+        status=reached[-1],
+        total=total,
+        eta_minutes=eta_minutes,
+        can_cancel=cancelled_at is None and now < placed_at + CANCEL_WINDOW,
+        timeline=timeline,
+    )
+
+
+def remaining_milestone_delays(tracking: OrderTracking, now: datetime) -> list[tuple[datetime, float]]:
+    """Return future timeline steps with seconds to wait from `now`."""
+    if tracking.status in ("DELIVERED", "CANCELLED"):
+        return []
+    delays: list[tuple[datetime, float]] = []
+    for step in tracking.timeline:
+        if not step.reached and step.at > now:
+            delays.append((step.at, (step.at - now).total_seconds()))
+    return delays

@@ -73,6 +73,18 @@ export default function CartSidebar({ cart, latestOrder, onClearCart, onCancelOr
             <span>ETA</span>
             <span>{latestOrder.eta_minutes} min</span>
           </div>
+          {latestOrder.timeline?.length > 0 && (
+            <ul className="timeline-list">
+              {latestOrder.timeline.map((step) => (
+                <li
+                  key={step.status}
+                  className={step.reached ? "timeline-step reached" : "timeline-step"}
+                >
+                  <span>{step.status.replaceAll("_", " ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           {latestOrder.can_cancel && (
             <button
               type="button"
