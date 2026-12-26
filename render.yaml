@@ -13,3 +13,17 @@ services:
         sync: false # typed into the Render dashboard, never stored in Git
       - key: ENFORCE_CITY_BOUNDARY
         value: "false"
+      - key: LLM_PRIMARY_PROVIDER
+        sync: false
+      - key: LLM_PRIMARY_MODEL
+        sync: false
+      - key: LLM_FALLBACK_PROVIDER
+        sync: false
+      - key: LLM_FALLBACK_MODEL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
