@@ -8,6 +8,7 @@
 !frontend/package-lock.json
 !frontend/vite.config.js
 !frontend/index.html
+!frontend/public
 !frontend/src
 frontend/node_modules
 frontend/dist
