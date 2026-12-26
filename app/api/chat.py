@@ -5,7 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 import httpx2
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -21,6 +21,7 @@ from app.genie.gate import (
 )
 from app.genie.llm import LLMMessage
 from app.genie.prompt import build_system_prompt
+from app.genie.voice import MAX_AUDIO_BYTES, TranscriptionError, transcribe_audio
 from app.models import ChatMessage, ChatSession, Confirmation
 from app.services import cart as cart_service
 from app.services import orders as order_service
@@ -47,6 +48,31 @@ class ChatMessageOut(BaseModel):
 
 class SendMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    language: str | None = Field(default=None, max_length=40)
+
+
+class TranscribeResponse(BaseModel):
+    text: str
+
+
+@router.post("/transcribe")
+async def transcribe_voice(
+    request: Request,
+    user: CurrentUser,
+    audio: UploadFile = File(...),
+    language: str | None = Form(default=None),
+) -> TranscribeResponse:
+    """Transcribe voice input in any language using Gemini (Groq Whisper fallback)."""
+    data = await audio.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio clip is too large (max 5 MB).")
+    try:
+        text = await transcribe_audio(
+            request.app.state.settings, data, audio.content_type, language
+        )
+    except TranscriptionError as exc:
+        raise HTTPException(502, f"Voice transcription failed: {exc}") from None
+    return TranscribeResponse(text=text)
 
 
 def _session_out(chat: ChatSession) -> ChatSessionOut:
@@ -247,6 +273,7 @@ async def send_message(
         awaiting_reconfirmation=awaiting_reconfirmation,
         cart_summary=current_cart.model_dump(),
         usual_orders=[u.model_dump() for u in usual_orders],
+        preferred_language=body.language,
     )
 
     sessions_maker = request.app.state.sessions
@@ -257,6 +284,7 @@ async def send_message(
         trace: list[dict] = []
         final_text: str | None = None
         preview_id: str | None = None
+        invalidate_preview = False
         reconfirmed_now = False
         placed_now = False
 
@@ -276,9 +304,20 @@ async def send_message(
             ):
                 if event.type == "tool_result":
                     trace.append(event.data)
+                    tname = event.data.get("name")
+                    terr = bool(event.data.get("is_error"))
+                    if tname == "add_to_cart" and not terr:
+                        invalidate_preview = True
+                        preview_id = None
+                        reconfirmed_now = False
+                    elif tname == "preview_order" and terr:
+                        invalidate_preview = True
+                        preview_id = None
+                        reconfirmed_now = False
                 elif event.type == "preview":
                     preview = event.data.get("preview") or {}
                     preview_id = preview.get("confirmation_id")
+                    invalidate_preview = False
                 elif event.type == "reconfirmation":
                     reconfirmed_now = True
                 elif event.type == "order_placed":
@@ -294,6 +333,10 @@ async def send_message(
         async with sessions_maker() as db_session:
             row = await db_session.scalar(select(ChatSession).where(ChatSession.id == session_id))
             if row is not None:
+                if invalidate_preview:
+                    row.pending_confirmation_id = None
+                    row.pending_since_turn = None
+                    row.reconfirmation_since_turn = None
                 if preview_id:
                     row.pending_confirmation_id = preview_id
                     row.pending_since_turn = current_turn

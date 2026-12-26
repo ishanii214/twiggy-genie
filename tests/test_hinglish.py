@@ -46,6 +46,6 @@ def test_prompt_includes_hinglish_guidance():
         default_budget=500,
     )
     prompt = build_system_prompt(user)
-    assert "Hinglish support:" in prompt
-    assert "bina" in prompt
-    assert "ke andar" in prompt
+    assert "Multilingual support:" in prompt
+    assert "Hinglish" in prompt
+    assert "ANY language" in prompt

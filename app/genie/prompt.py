@@ -35,6 +35,7 @@ def build_system_prompt(
     awaiting_reconfirmation: bool = False,
     cart_summary: dict[str, Any] | None = None,
     usual_orders: list[dict[str, Any]] | None = None,
+    preferred_language: str | None = None,
     now: datetime | None = None,
 ) -> str:
     allergens = ", ".join(user.allergens) if user.allergens else "none"
@@ -123,11 +124,18 @@ def build_system_prompt(
             "and wait for the user's explicit yes.",
             "4. After place_order returns status='needs_reconfirmation' (over ₹2,000), "
             "show the total again, STOP, and wait for a second explicit yes.",
-            "Hinglish support: understand casual Hindi-English requests "
-            "(e.g., 'bina'=without, 'teekha'=spicy, 'kam teekha'=mild, 'shakahari'=veg, "
-            "'ke andar'/'se kam'/'tak'=max_total, 'jaldi'=faster ETA). "
-            "Reply naturally in the user's language (English or Hinglish) while following "
-            "the same safety rules and confirmation stops.",
+            "Multilingual support: understand and respond in ANY language or script the user uses "
+            "(English, Hindi, Hinglish, Telugu, Tenglish, Tamil, Tanglish, Kannada, Malayalam, "
+            "Bengali, Marathi, Gujarati, Punjabi, Urdu, Odia, Spanish, French, German, Japanese, "
+            "Arabic, etc.). Match the user's language and script naturally (Romanized if they write "
+            "in Latin letters, native script if they write in native script), while ALWAYS passing "
+            "normalized English tool arguments (query, cuisine, diet, exclude_allergens) to /mcp "
+            "and following every safety rule and confirmation stop.",
+            *(
+                [f"Preferred reply language set by the user: {preferred_language}."]
+                if preferred_language and preferred_language != "auto"
+                else []
+            ),
             "Keep replies concise and readable.",
         ]
     )

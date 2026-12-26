@@ -60,22 +60,100 @@ EXPLICIT_YES_PHRASES = frozenset(
         "haan place kar do",
         "haan place karo",
         "haan order kar do",
+        # Hindi (Devanagari)
+        "हाँ",
+        "हां",
+        "हाँ जी",
+        "हांजी",
+        "ठीक है",
+        "बिल्कुल",
+        "पक्का",
+        "कर दो",
+        "ऑर्डर कर दो",
+        "हाँ कर दो",
+        # Telugu & Tenglish
+        "avunu",
+        "sare",
+        "సరే",
+        "అవును",
+        "అవును చేయండి",
+        # Tamil & Tanglish
+        "aama",
+        "aam",
+        "sari",
+        "ஆம்",
+        "சரி",
+        # Kannada
+        "howdu",
+        "haudu",
+        "ಹೌದು",
+        "ಸರಿ",
+        # Malayalam
+        "athe",
+        "shari",
+        "അതെ",
+        "ശരി",
+        # Bengali
+        "hyan",
+        "haen",
+        "thik ache",
+        "হ্যাঁ",
+        "ঠিক আছে",
+        # Marathi
+        "ho",
+        "hoy",
+        "theek ahe",
+        "हो",
+        "होय",
+        # Gujarati
+        "barabar",
+        "હા",
+        "બરાબર",
+        # Punjabi
+        "haanji",
+        "ਹਾਂ",
+        "ਹਾਂਜੀ",
+        # Urdu
+        "ہاں",
+        "جی ہاں",
+        "ٹھیک ہے",
+        # Global languages
+        "si",
+        "sí",
+        "claro",
+        "vale",
+        "oui",
+        "d accord",
+        "ja",
+        "はい",
+        "نعم",
+        "sim",
+        "да",
+        "好的",
+        "是",
     }
 )
 
 # Patterns for user-stated order caps such as "under 300", "below ₹1,500", "max Rs 400".
 MAX_TOTAL_PATTERN = re.compile(
-    r"\b(?:under|below|max|maximum|within|upto|up\s+to|at\s+most|less\s+than|budget(?:\s+of)?)\s*"
-    r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*)",
+    r"(?:\b(?:under|below|max|maximum|within|upto|up\s+to|at\s+most|less\s+than|budget(?:\s+of)?|"
+    r"moins\s+de|menos\s+de|hasta|unter|maximo|máximo)\s*)"
+    r"(?:₹|rs\.?|inr|€|\$)?\s*(\d[\d,]*)",
     re.IGNORECASE,
 )
 
-# Hinglish postfix patterns such as "300 ke andar", "500 se kam", "400 tak".
-HINGLISH_MAX_TOTAL_PATTERN = re.compile(
+# Postfix patterns for Indian languages (Hinglish, Hindi, Telugu, Tamil, Kannada, Malayalam, Bengali, Marathi, Gujarati).
+MULTILINGUAL_MAX_TOTAL_PATTERN = re.compile(
     r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*)\s*(?:₹|rs\.?|inr)?\s*"
-    r"(?:ke\s+(?:andar|neeche|niche|under|bhitar)|se\s+kam|tak)\b",
+    r"(?:ke\s+(?:andar|neeche|niche|under|bhitar)|se\s+kam|tak|"
+    r"के\s+(?:अंदर|नीचे)|से\s+कम|तक|"
+    r"lopu|లోపు|kullam|kulle|உள்|க்குள்|olage|ಒಳಗೆ|ulil|ഉള്ളിൽ|"
+    r"modhye|মধ্যে|chya\s+aat|च्या\s+आत|ni\s+andar|ની\s+અંદਰ)(?:\s|$|[.,!?।])",
     re.IGNORECASE,
 )
+
+# Strip punctuation while preserving ALL Unicode letters AND Indic combining marks (matras).
+PUNCTUATION_PATTERN = re.compile(r"[!\"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~।॥₹—–…]+")
 
 
 @dataclass(frozen=True)
@@ -90,7 +168,7 @@ class GateState:
 
 
 def normalize_message(text: str) -> str:
-    cleaned = re.sub(r"[^\w\s]", " ", text.lower())
+    cleaned = PUNCTUATION_PATTERN.sub(" ", text.lower())
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
@@ -100,8 +178,8 @@ def is_explicit_yes(text: str) -> bool:
 
 
 def extract_max_total(text: str) -> int | None:
-    """Extract an explicit rupee spending cap stated in English or Hinglish, if any."""
-    match = MAX_TOTAL_PATTERN.search(text) or HINGLISH_MAX_TOTAL_PATTERN.search(text)
+    """Extract an explicit rupee spending cap stated in any supported language."""
+    match = MAX_TOTAL_PATTERN.search(text) or MULTILINGUAL_MAX_TOTAL_PATTERN.search(text)
     if not match:
         return None
     raw = match.group(1).replace(",", "")
