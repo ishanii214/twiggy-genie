@@ -53,6 +53,9 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    # Provider metadata (e.g. Gemini's extra_content.google.thought_signature)
+    # must be echoed back on the next turn so tool calling succeeds.
+    extra_content: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,7 @@ class LLMMessage:
                         "name": call.name,
                         "arguments": json.dumps(call.arguments),
                     },
+                    **({"extra_content": call.extra_content} if call.extra_content else {}),
                 }
                 for call in self.tool_calls
             ]
@@ -138,11 +142,13 @@ def parse_response(data: dict[str, Any], provider: str, model: str) -> LLMRespon
         name = fn.get("name")
         if not name:
             continue
+        extra = raw.get("extra_content")
         tool_calls.append(
             ToolCall(
                 id=raw.get("id") or f"call_{len(tool_calls)}",
                 name=name,
                 arguments=_parse_arguments(fn.get("arguments")),
+                extra_content=extra if isinstance(extra, dict) else None,
             )
         )
     return LLMResponse(text=text, tool_calls=tool_calls, provider=provider, model=model)

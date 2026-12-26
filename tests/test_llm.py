@@ -183,6 +183,51 @@ async def test_malformed_tool_arguments_become_empty_dict():
     assert reply.tool_calls == [ToolCall(id="1", name="view_cart", arguments={})]
 
 
+@pytest.mark.anyio
+async def test_preserves_tool_call_extra_content():
+    sig = {"google": {"thought_signature": "sig-123"}}
+    seen = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx2.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call_sig",
+                                    "type": "function",
+                                    "extra_content": sig,
+                                    "function": {"name": "view_cart", "arguments": "{}"},
+                                }
+                            ],
+                        }
+                    }
+                ]
+            },
+        )
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler)) as client:
+        adapter = ProviderAdapter([_make_provider("gemini", "gemini-2.5-flash")], http_client=client)
+        first = await adapter.complete([LLMMessage(role="user", content="cart")])
+        assert first.tool_calls[0].extra_content == sig
+
+        await adapter.complete(
+            [
+                LLMMessage(role="user", content="cart"),
+                LLMMessage(role="assistant", tool_calls=first.tool_calls),
+                LLMMessage(role="tool", tool_call_id="call_sig", content="{}"),
+            ]
+        )
+
+    replayed = seen["body"]["messages"][1]["tool_calls"][0]
+    assert replayed["extra_content"] == sig
+
+
 def test_build_adapter_respects_settings():
     empty = Settings(_env_file=None)
     assert build_adapter(empty) is None
