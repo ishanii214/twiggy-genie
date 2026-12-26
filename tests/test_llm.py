@@ -35,6 +35,7 @@ async def test_sends_openai_payload_and_parses_tool_calls():
         return httpx2.Response(
             200,
             json={
+                "usage": {"prompt_tokens": 120, "completion_tokens": 35},
                 "choices": [
                     {
                         "message": {
@@ -82,6 +83,8 @@ async def test_sends_openai_payload_and_parses_tool_calls():
     assert seen["body"]["model"] == "gemini-2.5-flash"
     assert seen["body"]["tools"][0]["function"]["name"] == "search_restaurants"
     assert reply.provider == "gemini"
+    assert reply.prompt_tokens == 120
+    assert reply.completion_tokens == 35
     assert reply.tool_calls == [
         ToolCall(id="call_1", name="search_restaurants", arguments={"query": "dosa"})
     ]

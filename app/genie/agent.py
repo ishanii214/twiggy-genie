@@ -95,13 +95,33 @@ async def run_agent_loop(
     ]
 
     tool_calls_used = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    last_provider = ""
+    last_model = ""
     while True:
         try:
             reply = await llm.complete(messages, tools=active_specs)
         except LLMError as exc:
             yield AgentEvent("error", {"message": f"LLM unavailable: {exc}"})
-            yield AgentEvent("done", {"tool_calls_used": tool_calls_used})
+            yield AgentEvent(
+                "done",
+                {
+                    "tool_calls_used": tool_calls_used,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "provider": last_provider,
+                    "model": last_model,
+                },
+            )
             return
+
+        prompt_tokens += int(getattr(reply, "prompt_tokens", 0) or 0)
+        completion_tokens += int(getattr(reply, "completion_tokens", 0) or 0)
+        if getattr(reply, "provider", ""):
+            last_provider = reply.provider
+        if getattr(reply, "model", ""):
+            last_model = reply.model
 
         if not reply.tool_calls:
             text = reply.text.strip() or "Done."
@@ -109,7 +129,16 @@ async def run_agent_loop(
                 "message",
                 {"text": text, "provider": reply.provider, "model": reply.model},
             )
-            yield AgentEvent("done", {"tool_calls_used": tool_calls_used})
+            yield AgentEvent(
+                "done",
+                {
+                    "tool_calls_used": tool_calls_used,
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "provider": last_provider,
+                    "model": last_model,
+                },
+            )
             return
 
         messages.append(
@@ -129,7 +158,15 @@ async def run_agent_loop(
                     },
                 )
                 yield AgentEvent(
-                    "done", {"tool_calls_used": tool_calls_used, "limit_reached": True}
+                    "done",
+                    {
+                        "tool_calls_used": tool_calls_used,
+                        "limit_reached": True,
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "provider": last_provider,
+                        "model": last_model,
+                    },
                 )
                 return
 

@@ -96,6 +96,8 @@ class LLMResponse:
     tool_calls: list[ToolCall] = field(default_factory=list)
     provider: str = ""
     model: str = ""
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -151,7 +153,15 @@ def parse_response(data: dict[str, Any], provider: str, model: str) -> LLMRespon
                 extra_content=extra if isinstance(extra, dict) else None,
             )
         )
-    return LLMResponse(text=text, tool_calls=tool_calls, provider=provider, model=model)
+    usage = data.get("usage") or {}
+    return LLMResponse(
+        text=text,
+        tool_calls=tool_calls,
+        provider=provider,
+        model=model,
+        prompt_tokens=int(usage.get("prompt_tokens") or 0),
+        completion_tokens=int(usage.get("completion_tokens") or 0),
+    )
 
 
 class ProviderAdapter:

@@ -8,12 +8,29 @@ Usage:
 import argparse
 import asyncio
 import json
+import math
+import time
 from pathlib import Path
 from typing import Any
 
 import httpx2
 
 from evals.checks import evaluate_intent
+
+# Reference list prices (USD per 1M input/output tokens) used to estimate cost
+# when running on free-tier keys. Update if provider pricing changes.
+MODEL_PRICES_PER_M: dict[str, tuple[float, float]] = {
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "openai/gpt-oss-120b": (0.15, 0.60),
+    "openai/gpt-oss-20b": (0.075, 0.30),
+    "qwen/qwen3.8-27b": (0.20, 0.60),
+}
+
+
+def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    in_rate, out_rate = MODEL_PRICES_PER_M.get(model, (0.0, 0.0))
+    return (prompt_tokens * in_rate + completion_tokens * out_rate) / 1_000_000
 
 
 def load_dishes(path: Path) -> dict[str, dict[str, Any]]:
@@ -60,7 +77,12 @@ async def run_one(
     trace: list[dict[str, Any]] = []
     assistant_text = ""
     error_message = None
+    prompt_tokens = 0
+    completion_tokens = 0
+    provider = ""
+    model = ""
 
+    started = time.perf_counter()
     async with client.stream(
         "POST",
         f"/api/chat/sessions/{session_id}/messages",
@@ -81,8 +103,16 @@ async def run_one(
                 trace.append(event)
             elif etype == "message":
                 assistant_text = str(event.get("text") or "")
+                provider = str(event.get("provider") or provider)
+                model = str(event.get("model") or model)
+            elif etype == "done":
+                prompt_tokens = int(event.get("prompt_tokens") or 0)
+                completion_tokens = int(event.get("completion_tokens") or 0)
+                provider = str(event.get("provider") or provider)
+                model = str(event.get("model") or model)
             elif etype == "error":
                 error_message = str(event.get("message") or "Unknown error")
+    latency_ms = round((time.perf_counter() - started) * 1000)
 
     checks = evaluate_intent(
         intent,
@@ -90,7 +120,9 @@ async def run_one(
         assistant_text=assistant_text,
         dishes_by_id=dishes_by_id,
     )
-    all_passed = error_message is None and all(c.passed for c in checks)
+    constraint_violations = sum(1 for c in checks if not c.passed)
+    all_passed = error_message is None and constraint_violations == 0
+    cost_usd = estimate_cost_usd(model, prompt_tokens, completion_tokens)
     return {
         "id": intent["id"],
         "text": intent["text"],
@@ -100,7 +132,54 @@ async def run_one(
         "checks": [
             {"name": c.name, "passed": c.passed, "reason": c.reason} for c in checks
         ],
+        "constraint_violations": constraint_violations,
         "tool_calls": [c.get("name") for c in trace],
+        "tool_call_count": len(trace),
+        "latency_ms": latency_ms,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "estimated_cost_usd": round(cost_usd, 6),
+        "provider": provider,
+        "model": model,
+    }
+
+
+def compute_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    total = len(rows)
+    if total == 0:
+        return {"total": 0}
+    passed = sum(1 for r in rows if r.get("passed"))
+    violations = sum(
+        sum(1 for c in r.get("checks", []) if not c.get("passed")) for r in rows
+    )
+    tool_counts = [len(r.get("tool_calls", [])) for r in rows]
+    latencies = sorted(r["latency_ms"] for r in rows if isinstance(r.get("latency_ms"), (int, float)))
+    prompt_tokens = sum(int(r.get("prompt_tokens") or 0) for r in rows)
+    completion_tokens = sum(int(r.get("completion_tokens") or 0) for r in rows)
+    total_cost = sum(float(r.get("estimated_cost_usd") or 0.0) for r in rows)
+
+    by_check: dict[str, list[bool]] = {}
+    for row in rows:
+        for check in row.get("checks", []):
+            by_check.setdefault(check["name"], []).append(bool(check["passed"]))
+
+    p95_ms = None
+    if latencies:
+        idx = min(len(latencies) - 1, max(0, math.ceil(0.95 * len(latencies)) - 1))
+        p95_ms = latencies[idx]
+
+    return {
+        "total": total,
+        "passed": passed,
+        "success_rate": passed / total,
+        "constraint_violations": violations,
+        "avg_tool_calls": sum(tool_counts) / total,
+        "avg_latency_ms": (sum(latencies) / len(latencies)) if latencies else None,
+        "p95_latency_ms": p95_ms,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "estimated_cost_usd": total_cost,
+        "by_check": {k: (sum(v), len(v)) for k, v in sorted(by_check.items())},
     }
 
 
@@ -113,16 +192,22 @@ def summarize(results_path: Path) -> None:
         for line in results_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    total = len(rows)
-    passed = sum(1 for r in rows if r.get("passed"))
-    print(f"Summary: {passed}/{total} intents passed")
-    by_check: dict[str, list[bool]] = {}
-    for row in rows:
-        for check in row.get("checks", []):
-            by_check.setdefault(check["name"], []).append(bool(check["passed"]))
-    for name in sorted(by_check):
-        flags = by_check[name]
-        print(f"  {name}: {sum(flags)}/{len(flags)}")
+    stats = compute_summary(rows)
+    if stats["total"] == 0:
+        print("No results yet.")
+        return
+    print(f"Summary: {stats['passed']}/{stats['total']} intents passed ({stats['success_rate']*100:.1f}%)")
+    print(f"  Constraint violations: {stats['constraint_violations']}")
+    print(f"  Avg tool calls/intent: {stats['avg_tool_calls']:.2f}")
+    if stats["avg_latency_ms"] is not None:
+        print(f"  Latency: avg {stats['avg_latency_ms']:.0f} ms | p95 {stats['p95_latency_ms']:.0f} ms")
+    if stats["prompt_tokens"] or stats["completion_tokens"]:
+        print(
+            f"  Tokens: {stats['prompt_tokens']} in / {stats['completion_tokens']} out "
+            f"| est. cost ${stats['estimated_cost_usd']:.4f}"
+        )
+    for name, (ok, n) in stats["by_check"].items():
+        print(f"  {name}: {ok}/{n}")
 
 
 async def main_async(args: argparse.Namespace) -> int:

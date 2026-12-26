@@ -2,7 +2,7 @@ import ast
 from pathlib import Path
 
 from evals.checks import evaluate_intent
-from evals.run import load_completed_ids
+from evals.run import compute_summary, estimate_cost_usd, load_completed_ids
 
 SAMPLE_DISHES = {
     "D1": {"name": "Paneer Tikka", "veg_type": "veg", "jain_friendly": False, "allergens": ["dairy"]},
@@ -117,3 +117,36 @@ def test_load_completed_ids(tmp_path):
     path = tmp_path / "results.jsonl"
     path.write_text('{"id": 1, "passed": true}\n{"id": 4, "passed": false}\n', encoding="utf-8")
     assert load_completed_ids(path) == {1, 4}
+
+
+def test_estimate_cost_and_summary():
+    assert round(estimate_cost_usd("gemini-2.5-flash", 1_000_000, 100_000), 2) == 0.55
+    stats = compute_summary(
+        [
+            {
+                "passed": True,
+                "checks": [{"name": "diet_ok", "passed": True}],
+                "tool_calls": ["search_restaurants", "add_to_cart"],
+                "latency_ms": 1200,
+                "prompt_tokens": 500,
+                "completion_tokens": 100,
+                "estimated_cost_usd": 0.0004,
+            },
+            {
+                "passed": False,
+                "checks": [{"name": "diet_ok", "passed": False}],
+                "tool_calls": ["search_restaurants"],
+                "latency_ms": 2000,
+                "prompt_tokens": 400,
+                "completion_tokens": 80,
+                "estimated_cost_usd": 0.0003,
+            },
+        ]
+    )
+    assert stats["passed"] == 1
+    assert stats["constraint_violations"] == 1
+    assert stats["avg_tool_calls"] == 1.5
+    assert stats["avg_latency_ms"] == 1600
+    assert stats["prompt_tokens"] == 900
+    assert stats["completion_tokens"] == 180
+    assert round(stats["estimated_cost_usd"], 4) == 0.0007
