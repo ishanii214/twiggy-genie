@@ -12,6 +12,7 @@ from app.schemas import (
     Placement,
     PlaceOrderRequest,
     PreviewRequest,
+    UsualOrder,
 )
 from app.services import orders, tracking
 
@@ -35,6 +36,11 @@ async def place_order(
     return await orders.place_order(
         session, user, body.confirmation_id, body.reconfirmation_id, enforce_city
     )
+
+
+@router.get("/usuals")
+async def list_usual_orders(user: CurrentUser, session: Session) -> list[UsualOrder]:
+    return await orders.get_usual_orders(session, user)
 
 
 @router.get("/latest")

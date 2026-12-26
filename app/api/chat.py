@@ -22,6 +22,8 @@ from app.genie.gate import (
 from app.genie.llm import LLMMessage
 from app.genie.prompt import build_system_prompt
 from app.models import ChatMessage, ChatSession, Confirmation
+from app.services import cart as cart_service
+from app.services import orders as order_service
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -67,17 +69,61 @@ async def _get_owned_session(session: AsyncSession, user_id: UUID, session_id: U
     return chat
 
 
-async def _load_history(session: AsyncSession, session_id: UUID, limit: int = 20) -> list[LLMMessage]:
+def _summarize_tool_calls(calls: list[dict]) -> str:
+    """Compact digest of dish IDs and cart/order results for multi-turn follow-ups."""
+    parts: list[str] = []
+    for call in calls[-6:]:
+        if call.get("is_error"):
+            err = call.get("result") or {}
+            if isinstance(err, dict) and err.get("code"):
+                parts.append(f"{call.get('name')} ERROR {err['code']}")
+            continue
+        name = call.get("name")
+        result = call.get("result")
+        if not isinstance(result, dict):
+            continue
+        if name == "search_restaurants":
+            dishes = []
+            for rest in (result.get("restaurants") or [])[:4]:
+                for dish in (rest.get("matching_dishes") or [])[:3]:
+                    dishes.append(f"{dish.get('dish_id')}={dish.get('name')} ₹{dish.get('price')}")
+            if dishes:
+                parts.append("search: " + ", ".join(dishes[:8]))
+        elif name == "get_menu":
+            dishes = [
+                f"{d.get('dish_id')}={d.get('name')} ₹{d.get('price')}"
+                for d in (result.get("dishes") or [])[:8]
+            ]
+            if dishes:
+                parts.append("menu: " + ", ".join(dishes))
+        elif name == "add_to_cart":
+            cart_info = result.get("cart") or {}
+            items = [
+                f"{i.get('dish_id')}×{i.get('quantity')}"
+                for i in (cart_info.get("items") or [])
+            ]
+            parts.append("cart: " + (", ".join(items) or "empty"))
+        elif name == "preview_order" and result.get("confirmation_id"):
+            parts.append(f"preview: {result['confirmation_id']}")
+    return " | ".join(parts)
+
+
+async def _load_history(session: AsyncSession, session_id: UUID, limit: int = 24) -> list[LLMMessage]:
     rows = (
         await session.scalars(
             select(ChatMessage)
-            .where(ChatMessage.session_id == session_id, ChatMessage.role.in_(("user", "assistant")))
+            .where(ChatMessage.session_id == session_id)
             .order_by(ChatMessage.id.desc())
             .limit(limit)
         )
     ).all()
     history: list[LLMMessage] = []
     for row in reversed(rows):
+        if row.role == "tool":
+            summary = _summarize_tool_calls(row.content.get("calls") or []) if isinstance(row.content, dict) else ""
+            if summary:
+                history.append(LLMMessage(role="assistant", content=f"[Earlier tool context: {summary}]"))
+            continue
         text = row.content.get("text") if isinstance(row.content, dict) else ""
         if text:
             history.append(LLMMessage(role=row.role, content=str(text)))
@@ -190,12 +236,17 @@ async def send_message(
         max_total=chat.max_total,
     )
 
+    current_cart = await cart_service.view_cart(session, user)
+    usual_orders = await order_service.get_usual_orders(session, user, limit=3)
+
     system_prompt = build_system_prompt(
         user,
         clarification_used=chat.clarification_used,
         max_total=chat.max_total,
         pending_confirmation_id=chat.pending_confirmation_id,
         awaiting_reconfirmation=awaiting_reconfirmation,
+        cart_summary=current_cart.model_dump(),
+        usual_orders=[u.model_dump() for u in usual_orders],
     )
 
     sessions_maker = request.app.state.sessions

@@ -4,7 +4,26 @@ Safety rules are enforced in code and services. This prompt only supplies facts
 and keeps Genie concise, honest, and helpful.
 """
 
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
 from app.models import User
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def meal_period(now: datetime | None = None) -> str:
+    current = now.astimezone(IST) if now is not None else datetime.now(IST)
+    hour = current.hour
+    if 5 <= hour < 11:
+        return "breakfast"
+    if 11 <= hour < 16:
+        return "lunch"
+    if 16 <= hour < 19:
+        return "evening snacks"
+    if 19 <= hour < 23:
+        return "dinner"
+    return "late-night cravings"
 
 
 def build_system_prompt(
@@ -14,8 +33,12 @@ def build_system_prompt(
     max_total: int | None = None,
     pending_confirmation_id: str | None = None,
     awaiting_reconfirmation: bool = False,
+    cart_summary: dict[str, Any] | None = None,
+    usual_orders: list[dict[str, Any]] | None = None,
+    now: datetime | None = None,
 ) -> str:
     allergens = ", ".join(user.allergens) if user.allergens else "none"
+    period = meal_period(now)
     lines = [
         "You are Twiggy Genie, a helpful food-ordering assistant.",
         "Always use the provided MCP tools to search, inspect menus, manage the cart, "
@@ -33,7 +56,39 @@ def build_system_prompt(
         f"- Diet: {user.diet}",
         f"- Allergens to avoid: {allergens}",
         f"- Default budget: ₹{user.default_budget}",
+        f"- Current meal window (IST): {period}",
     ]
+    if cart_summary and cart_summary.get("items"):
+        item_desc = ", ".join(
+            f"{it['dish_id']} ({it['name']} ×{it['quantity']} @ ₹{it['unit_price']})"
+            for it in cart_summary["items"]
+        )
+        lines.append(
+            f"- Current cart at {cart_summary.get('restaurant_name')} "
+            f"(total ₹{cart_summary.get('total', 0)}): {item_desc}"
+        )
+        lines.append(
+            "  Use these exact dish_ids for edits like 'make it two' (mode='set') "
+            "or swaps (quantity=0 to remove, then add the replacement)."
+        )
+    else:
+        lines.append("- Current cart: empty")
+
+    if usual_orders:
+        usual_lines = []
+        for u in usual_orders[:3]:
+            dishes = ", ".join(
+                f"{it['name']} ×{it['quantity']} ({it['dish_id']})" for it in u.get("items", [])
+            )
+            usual_lines.append(
+                f"{u['restaurant_name']} ({u['order_count']}×): {dishes} [₹{u['last_total']}]"
+            )
+        lines.append("- Past favorite orders (preference memory): " + "; ".join(usual_lines))
+        lines.append(
+            "  When the user asks for 'my usual', 'same as last time', or is open to suggestions, "
+            "you can offer one of these favorites (still call add_to_cart and preview_order)."
+        )
+
     if max_total is not None:
         lines.append(f"- User stated order limit: ₹{max_total} (pass as max_total to preview_order)")
     if clarification_used:

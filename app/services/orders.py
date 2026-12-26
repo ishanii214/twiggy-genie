@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError
-from app.models import Cart, CartItem, Confirmation, Dish, Order, OrderItem, User
-from app.schemas import OrderPreview, Placement
+from app.models import Cart, CartItem, Confirmation, Dish, Order, OrderItem, Restaurant, User
+from app.schemas import OrderPreview, Placement, UsualItem, UsualOrder
 from app.services.cart import (
     cart_limits,
     check_orderable,
@@ -191,3 +191,58 @@ async def ask_again(session: AsyncSession, confirmation: Confirmation) -> Placem
         reconfirmation_id=confirmation.reconfirmation_id,
         expires_at=confirmation.expires_at,
     )
+
+
+async def get_usual_orders(
+    session: AsyncSession, user: User, limit: int = 3
+) -> list[UsualOrder]:
+    """Summarize the user's most recent/frequent past orders for preference memory (G2)."""
+    orders = (
+        await session.scalars(
+            select(Order)
+            .where(Order.user_id == user.id, Order.cancelled_at.is_(None))
+            .order_by(Order.placed_at.desc())
+            .limit(20)
+        )
+    ).all()
+    if not orders:
+        return []
+
+    order_ids = [o.id for o in orders]
+    rest_ids = {o.restaurant_id for o in orders}
+    restaurants = {
+        r.id: r.name
+        for r in (
+            await session.scalars(select(Restaurant).where(Restaurant.id.in_(rest_ids)))
+        ).all()
+    }
+    items_by_order: dict[str, list[OrderItem]] = {}
+    for item in (
+        await session.scalars(select(OrderItem).where(OrderItem.order_id.in_(order_ids)))
+    ).all():
+        items_by_order.setdefault(item.order_id, []).append(item)
+
+    grouped: dict[str, dict] = {}
+    for order in orders:
+        entry = grouped.get(order.restaurant_id)
+        if entry is None:
+            grouped[order.restaurant_id] = {
+                "restaurant_id": order.restaurant_id,
+                "restaurant_name": restaurants.get(order.restaurant_id, order.restaurant_id),
+                "order_count": 1,
+                "last_total": order.total,
+                "items": [
+                    UsualItem(
+                        dish_id=it.dish_id,
+                        name=it.dish_name,
+                        quantity=it.quantity,
+                        unit_price=it.unit_price,
+                    )
+                    for it in items_by_order.get(order.id, [])
+                ],
+            }
+        else:
+            entry["order_count"] += 1
+
+    ranked = sorted(grouped.values(), key=lambda e: e["order_count"], reverse=True)[:limit]
+    return [UsualOrder(**entry) for entry in ranked]

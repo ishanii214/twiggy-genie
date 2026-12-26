@@ -151,3 +151,18 @@ class OrderTracking(BaseModel):
     eta_minutes: int
     can_cancel: bool
     timeline: list[TimelineStep]
+
+
+class UsualItem(BaseModel):
+    dish_id: str
+    name: str
+    quantity: int
+    unit_price: int
+
+
+class UsualOrder(BaseModel):
+    restaurant_id: str
+    restaurant_name: str
+    order_count: int
+    last_total: int
+    items: list[UsualItem]
