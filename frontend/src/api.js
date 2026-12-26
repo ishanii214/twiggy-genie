@@ -34,6 +34,7 @@ export const api = {
   getCart: () => request("/api/cart"),
   clearCart: () => request("/api/cart", { method: "DELETE" }),
   latestOrder: () => request("/api/orders/latest"),
+  usualOrders: () => request("/api/orders/usuals"),
   cancelOrder: (orderId) =>
     request(`/api/orders/${orderId}/cancel`, { method: "POST" }),
 };
