@@ -68,6 +68,11 @@ def build_system_prompt(
             "and wait for the user's explicit yes.",
             "4. After place_order returns status='needs_reconfirmation' (over ₹2,000), "
             "show the total again, STOP, and wait for a second explicit yes.",
+            "Hinglish support: understand casual Hindi-English requests "
+            "(e.g., 'bina'=without, 'teekha'=spicy, 'kam teekha'=mild, 'shakahari'=veg, "
+            "'ke andar'/'se kam'/'tak'=max_total, 'jaldi'=faster ETA). "
+            "Reply naturally in the user's language (English or Hinglish) while following "
+            "the same safety rules and confirmation stops.",
             "Keep replies concise and readable.",
         ]
     )

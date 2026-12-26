@@ -44,14 +44,22 @@ EXPLICIT_YES_PHRASES = frozenset(
         "haan",
         "ha",
         "haa",
+        "han",
+        "haan ji",
+        "bilkul",
+        "pakka",
+        "chalega",
         "theek hai",
         "thik hai",
+        "theek hai kar do",
         "kar do",
         "kardo",
         "order kar do",
         "haan kar do",
         "haan confirm",
         "haan place kar do",
+        "haan place karo",
+        "haan order kar do",
     }
 )
 
@@ -59,6 +67,13 @@ EXPLICIT_YES_PHRASES = frozenset(
 MAX_TOTAL_PATTERN = re.compile(
     r"\b(?:under|below|max|maximum|within|upto|up\s+to|at\s+most|less\s+than|budget(?:\s+of)?)\s*"
     r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*)",
+    re.IGNORECASE,
+)
+
+# Hinglish postfix patterns such as "300 ke andar", "500 se kam", "400 tak".
+HINGLISH_MAX_TOTAL_PATTERN = re.compile(
+    r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*)\s*(?:₹|rs\.?|inr)?\s*"
+    r"(?:ke\s+(?:andar|neeche|niche|under|bhitar)|se\s+kam|tak)\b",
     re.IGNORECASE,
 )
 
@@ -85,8 +100,8 @@ def is_explicit_yes(text: str) -> bool:
 
 
 def extract_max_total(text: str) -> int | None:
-    """Extract an explicit rupee spending cap stated by the user, if any."""
-    match = MAX_TOTAL_PATTERN.search(text)
+    """Extract an explicit rupee spending cap stated in English or Hinglish, if any."""
+    match = MAX_TOTAL_PATTERN.search(text) or HINGLISH_MAX_TOTAL_PATTERN.search(text)
     if not match:
         return None
     raw = match.group(1).replace(",", "")
